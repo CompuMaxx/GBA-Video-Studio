@@ -1,0 +1,12 @@
+/.agents
+/.kiro
+/build
+*.pyc
+/venv
+*.mp4
+/*/__pycache__
+/temp
+/source
+*.elf
+*.gba
+*.sav

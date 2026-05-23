@@ -1,0 +1,15 @@
+# Python dependencies for GBA Video Encoder
+opencv-python>=4.5.0
+numpy>=1.20.0
+numba>=0.55.0
+scipy>=1.7.0
+scikit-learn>=1.0.0
+pydub>=0.25.0
+
+# Optional: for better performance
+llvmlite>=0.38.0
+
+# Note: ffmpeg must be installed separately for audio extraction
+# Windows: https://ffmpeg.org/download.html
+# macOS: brew install ffmpeg
+# Linux: apt install ffmpeg
