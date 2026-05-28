@@ -89,6 +89,14 @@ def main():
                    help="Motion compensation update threshold: max 2x2 blocks to update in 8x8 block (default 8)")
     pa.add_argument("--audio-sample-rate", type=int, default=11025,
                    help="Audio sample rate — snapped to 11025, 22050, or 44100 Hz. Default: 11025")
+    pa.add_argument("--audio-format", choices=["pcm", "adpcm", "ulc"], default="pcm",
+                   help="Audio format: 'pcm' (8-bit signed, default), 'adpcm' "
+                        "(IMA ADPCM 4-bit, ~50%% smaller), or 'ulc' "
+                        "(ULC MDCT codec, best quality/size ratio)")
+    pa.add_argument("--ulc-bitrate", type=int, default=32,
+                   help="ULC target bitrate in kbps (default: 32). Only used with --audio-format ulc")
+    pa.add_argument("--ulc-blocksize", type=int, default=512,
+                   help="ULC block size in samples, power of 2 (default: 512). Only used with --audio-format ulc")
     pa.add_argument("--no-audio", action="store_true",
                    help="Disable audio extraction")
     pa.add_argument("--audio-only", action="store_true",
@@ -100,7 +108,10 @@ def main():
     # audio_only branch
     if args.audio_only:
         from audio_encoder import AudioEncoder
-        audio_encoder = AudioEncoder(sample_rate=args.audio_sample_rate)
+        audio_encoder = AudioEncoder(sample_rate=args.audio_sample_rate,
+                                     audio_format=args.audio_format,
+                                     ulc_bitrate=args.ulc_bitrate,
+                                     ulc_blocksize=args.ulc_blocksize)
         full_duration = args.duration is None
         frames, actual_output_fps, mmap_path = extract_frames_from_video(
             args.input, args.duration, args.fps, full_duration, args.dither
@@ -108,7 +119,8 @@ def main():
         frame_count = len(frames)
         audio_duration = frame_count / actual_output_fps
         audio_data, i_frame_audio_offsets, frame_audio_offsets = audio_encoder.extract_audio_from_video(
-            args.input, audio_duration, frame_count=frame_count, volume_percent=args.volume)
+            args.input, audio_duration, frame_count=frame_count, volume_percent=args.volume,
+            temp_dir=str(pathlib.Path(mmap_path).parent) if 'mmap_path' in dir() else None)
         output_base = pathlib.Path(args.out)
         output_base.parent.mkdir(parents=True, exist_ok=True)
         include_dir = pathlib.Path(__file__).parent.parent / "include" / "video"
@@ -135,9 +147,13 @@ def main():
     audio_duration = len(frames) / used_fps
     if not args.no_audio:
         from audio_encoder import AudioEncoder
-        audio_encoder = AudioEncoder(sample_rate=args.audio_sample_rate)
+        audio_encoder = AudioEncoder(sample_rate=args.audio_sample_rate,
+                                     audio_format=args.audio_format,
+                                     ulc_bitrate=args.ulc_bitrate,
+                                     ulc_blocksize=args.ulc_blocksize)
         audio_data, i_frame_audio_offsets, frame_audio_offsets = audio_encoder.extract_audio_from_video(
-            args.input, audio_duration, frame_count=len(frames), volume_percent=args.volume)
+            args.input, audio_duration, frame_count=len(frames), volume_percent=args.volume,
+            temp_dir=_tmp_dir)
         if audio_data is None:
             print("⚠️  Audio extraction failed, continuing with video only...")
 

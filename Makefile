@@ -22,7 +22,7 @@ include $(DEVKITARM)/gba_rules
 #---------------------------------------------------------------------------------
 TARGET		:= $(notdir $(CURDIR))
 BUILD		:= build
-SOURCES		:= src
+SOURCES		:= src src/ulc src/libulc
 INCLUDES	:= include include/video
 DATA		:= video
 MUSIC		:=

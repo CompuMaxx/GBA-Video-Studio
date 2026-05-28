@@ -262,6 +262,85 @@ Install the `gba-dev` group which includes `libgba`.
 
 ---
 
+## Compiling the ULC Audio Tools
+
+The ULC codec (`ulc-codec/`) provides `ulcencodetool` and `ulcdecodetool` for compressing and decompressing audio. These are PC tools used by the encoder pipeline — they are **not** needed to run the GBA ROM.
+
+### Prerequisites
+
+- GCC (via MSYS2 — the same MSYS2 that ships with devkitPro)
+- `make`
+
+> **Important:** Use the **MSYS2** shell, not MINGW64. The MINGW64 shell lacks the system headers (`math.h`, etc.) needed to compile libfourier.
+
+### Steps
+
+**1. Open the correct shell**
+
+```cmd
+C:\devkitPro\msys2\msys2_shell.cmd -msys2
+```
+
+Or from PowerShell:
+```powershell
+C:\devkitPro\msys2\msys2_shell.cmd -defterm -no-start -msys2
+```
+
+**2. Install gcc and make (first time only)**
+
+```bash
+pacman -S --noconfirm gcc make
+```
+
+**3. Initialize the libfourier submodule (first time only)**
+
+```bash
+cd /d/GitHub/GBA_Video_Encoder/ulc-codec
+git submodule update --init --recursive
+```
+
+If the submodule is empty (no internet or git issues), clone it manually:
+
+```bash
+git clone https://github.com/Aikku93/libfourier libfourier
+```
+
+**4. Compile**
+
+```bash
+cd /d/GitHub/GBA_Video_Encoder/ulc-codec
+make all
+```
+
+This builds both tools into `ulc-codec/release/`:
+- `ulcencodetool.exe` — compress WAV → `.ulc`
+- `ulcdecodetool.exe` — decompress `.ulc` → WAV
+
+To build only the encoder:
+```bash
+make encodetool
+```
+
+### Usage
+
+```bash
+# Compress a WAV file to ULC at 32 kbps, block size 512
+ulcencodetool input.wav output.ulc 32 -blocksize:512
+
+# Decompress a ULC file back to WAV
+ulcdecodetool output.ulc decoded.wav
+
+# VBR mode (quality 64 ≈ ~70 kbps)
+ulcencodetool input.wav output.ulc -64
+
+# ABR mode (average 48 kbps)
+ulcencodetool input.wav output.ulc 48,0.5
+```
+
+The encoder pipeline calls `ulcencodetool` automatically when `--audio-format ulc` is used. The compiled binary is searched in `ulc-codec/release/` first, then in PATH.
+
+---
+
 ## Commands
 
 ```cmd

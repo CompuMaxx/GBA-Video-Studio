@@ -10,3 +10,12 @@
 *.elf
 *.gba
 *.sav
+*.bin
+decoded_audio.wav
+include/video/audio_data.h
+include/video/audio_data.h
+include/video/video_data.h
+Lista-de-Archivos-Disco-500MB.txt
+Listar Archivos x64.bat
+/ulc-codec
+/ulcplayer-gba

@@ -165,6 +165,12 @@ def encode_video(input_path, output_base="video/video_data", **kwargs):
         cmd.extend(["--i-frame-interval", str(kwargs["i_frame_interval"])])
     if kwargs.get("audio_sample_rate"):
         cmd.extend(["--audio-sample-rate", str(kwargs["audio_sample_rate"])])
+    if kwargs.get("audio_format"):
+        cmd.extend(["--audio-format", str(kwargs["audio_format"])])
+    if kwargs.get("ulc_bitrate"):
+        cmd.extend(["--ulc-bitrate", str(kwargs["ulc_bitrate"])])
+    if kwargs.get("ulc_blocksize"):
+        cmd.extend(["--ulc-blocksize", str(kwargs["ulc_blocksize"])])
     if kwargs.get("no_audio"):
         cmd.append("--no-audio")
     if kwargs.get("dither", True):             # dither on by default
@@ -238,6 +244,14 @@ def main():
     parser.add_argument("--audio-sample-rate", type=int, default=11025,
                        help="Audio sample rate — snapped to nearest GBA-native value "
                             "(11025, 22050, 44100 Hz). Default: 11025 Hz")
+    parser.add_argument("--audio-format", choices=["pcm", "adpcm", "ulc"], default="pcm",
+                       help="Audio format: 'pcm' (8-bit signed, default), 'adpcm' "
+                            "(IMA ADPCM 4-bit, ~50%% smaller), or 'ulc' "
+                            "(ULC MDCT codec, best quality/size ratio)")
+    parser.add_argument("--ulc-bitrate", type=int, default=32,
+                       help="ULC target bitrate in kbps (default: 32). Only used with --audio-format ulc")
+    parser.add_argument("--ulc-blocksize", type=int, default=512,
+                       help="ULC block size in samples, power of 2 (default: 512). Only used with --audio-format ulc")
     parser.add_argument("--no-audio", action="store_true",
                        help="Skip audio encoding")
     parser.add_argument("--no-dither", action="store_true",
@@ -270,11 +284,14 @@ def main():
     print("\n[1/3] Encoding video...")
     encode_args = {
         "duration": args.duration,
-        "fps": args.fps,  # None = use source FPS
+        "fps": args.fps,
         "i_frame_interval": args.i_frame_interval,
         "audio_sample_rate": args.audio_sample_rate,
+        "audio_format": args.audio_format,
+        "ulc_bitrate": args.ulc_bitrate,
+        "ulc_blocksize": args.ulc_blocksize,
         "no_audio": args.no_audio,
-        "dither": not args.no_dither,  # dither on by default
+        "dither": not args.no_dither,
         "max_workers": args.max_workers,
     }
     

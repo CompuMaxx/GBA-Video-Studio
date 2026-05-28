@@ -5,7 +5,6 @@
 // but needed for bare-metal video player code.
 
 // ---------------------------------------------------------------------------
-// ---------------------------------------------------------------------------
 // IWRAM_CODE: place function in fast IWRAM for performance-critical code
 // ---------------------------------------------------------------------------
 #define IWRAM_CODE __attribute__((section("iwram"), long_call))
