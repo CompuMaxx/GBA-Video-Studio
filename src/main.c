@@ -1,6 +1,4 @@
-// GBA Video Player - Main entry point
-// Audio ADPCM actualizado cada VBlank (60 Hz) – igual que el original
-
+// main.c
 #include "gba/gba.h"
 #include <string.h>
 #include "gba_video.h"
@@ -49,7 +47,6 @@ IWRAM_CODE void VBlankIntrHandler(void) {
         INTR_CHECK |= INTR_FLAG_VBLANK;
     }
     
-    // ADPCM: cambiar buffers en VBlank (como en el original)
 #if AUDIO_FORMAT == 1
     AdpcmDecoder_vblank();
 #endif
@@ -68,29 +65,30 @@ void RunVideoPlayer(void) {
     SoundPlayStart();
 #endif
 
+    // Precargar codebook del primer frame (evita distorsión inicial)
+    if (!VideoDecoder_is_rgb555_codebook_preloaded()) {
+        VideoDecoder_preload_codebook(video_data + frame_offsets[0]);
+    }
+
     while (TRUE) {
-        // --------------------------------------------------------------
-        // 1. Esperar el próximo VBlank (nos da una cadencia de ~60 Hz)
-        // --------------------------------------------------------------
         VBlankIntrWait();
 
-        // --------------------------------------------------------------
-        // 2. Actualizar audio ADPCM CADA VBlank (como en el original)
-        // --------------------------------------------------------------
+        // ======================================================
+        // AUDIO: se llama en CADA VBlank (60 Hz) - INCONDICIONAL
+        // ======================================================
 #if AUDIO_FORMAT == 1
         AdpcmDecoder_mixer();
 #endif
 
-        // --------------------------------------------------------------
-        // 3. Lógica de vídeo: solo cuando sShouldCopy está activo
-        //    (cada ~10 VBlanks, es decir, ~6 fps)
-        // --------------------------------------------------------------
+        // ======================================================
+        // VÍDEO: solo cuando sShouldCopy está activo
+        // ======================================================
         if (sShouldCopy) {
             sShouldCopy = FALSE;
 
+            // Renderizar y copiar frame actual
             const u8 *frameData = video_data + frame_offsets[sFrame];
             VideoRenderer_render_frame(frameData);
-
             DmaCopy32(3, VideoRenderer_get_buffer(), (void *)VRAM,
                       DISPLAY_WIDTH * DISPLAY_HEIGHT * sizeof(u16));
 
@@ -99,7 +97,10 @@ void RunVideoPlayer(void) {
                 if (!sAudioMuted) {
 #if AUDIO_FORMAT == 0
                     SoundPlay(audio_data + frame_audio_offsets[sFrame]);
+#elif AUDIO_FORMAT == 1
+                    AdpcmDecoder_seek(frame_audio_offsets[sFrame]);
 #elif AUDIO_FORMAT == 2
+
                     u32 pcm_offset = UlcGetPcmOffset(frame_audio_offsets[sFrame]);
                     SoundPlayPcmOffset(pcm_offset);
 #endif
@@ -121,28 +122,26 @@ void RunVideoPlayer(void) {
                 SoundPlayStart();
 #endif
                 VideoDecoder_reset_codebook();
+                // Forzar precarga del primer frame I para evitar distorsión al reiniciar
+                VideoDecoder_preload_codebook(video_data + frame_offsets[0]);
                 sForceAudioSync = TRUE;
             }
         }
 
-        // --------------------------------------------------------------
-        // 4. Precarga de codebook (se ejecuta cuando es necesario)
-        //    sin bloquear el flujo de audio
-        // --------------------------------------------------------------
+        // Precarga de codebook (no bloqueante, se ejecuta en VBlanks sin actualización de vídeo)
         if (!sShouldCopy && !sFreePlayMode) {
             if (!VideoDecoder_is_rgb555_codebook_preloaded()) {
-                if (VideoDecoder_get_next_i_frame() == -1) {
+                s32 next = VideoDecoder_get_next_i_frame();
+                if (next == -1) {
                     VideoDecoder_find_next_i_frame(video_data, sFrame + 1);
                 } else {
                     VideoDecoder_preload_codebook(
-                        video_data + frame_offsets[VideoDecoder_get_next_i_frame()]);
+                        video_data + frame_offsets[next]);
                 }
             }
         }
 
-        // --------------------------------------------------------------
-        // 5. Controles de teclado (se ejecutan a 60 Hz, respuesta rápida)
-        // --------------------------------------------------------------
+        // Controles de teclado
         REG_KEYINPUT;
         u16 keys    = ~REG_KEYINPUT & KEY_MASK_ALL;
         u16 pressed = keys & ~sPrevKeys;
@@ -220,9 +219,7 @@ int main(void) {
     REG_DISPCNT = DISPCNT_MODE_3 | DISPCNT_BG2_ON;
     INTR_VECTOR = VBlankIntrHandler;
     REG_DISPSTAT |= DISPSTAT_VBLANK_INTR;
-    
     REG_IE = INTR_FLAG_VBLANK | INTR_FLAG_DMA1;
-    
     REG_IME = 1;
     VideoRenderer_init();
     RunVideoPlayer();

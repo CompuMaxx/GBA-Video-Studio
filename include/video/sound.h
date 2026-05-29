@@ -31,16 +31,10 @@ static inline void SoundPlay(const u8 *data) {
 #elif AUDIO_FORMAT == 1   // ADPCM (IMA9) - exactamente como Damian Yerrick
 #include "adpcm_decoder.h"
 
-#define MIXBUF_SIZE 304
-#define SAMPLE_TIME 924
-#define TIMER_VALUE ((u16)(0x10000 - SAMPLE_TIME))
-
 static inline void SoundPlayStart(void) {
     AdpcmDecoder_init();
-    // Timer0 a 16 MHz, sin prescaler
-    REG_TM0CNT_L = TIMER_VALUE;
+    REG_TM0CNT_L = TimerReload(SAMPLE_RATE);
     REG_TM0CNT_H = TIMER_ENABLE;
-    // El DMA se configurará en el primer VBlank (AdpcmDecoder_vblank)
     REG_DMA1CNT_H = 0;
 }
 
