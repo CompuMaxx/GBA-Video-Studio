@@ -1,4 +1,5 @@
 // GBA Video Player - Main entry point
+// Audio ADPCM actualizado cada VBlank (60 Hz) – igual que el original
 
 #include "gba/gba.h"
 #include <string.h>
@@ -64,71 +65,84 @@ void RunVideoPlayer(void) {
     sForceAudioSync = TRUE;
 
 #if AUDIO_FORMAT == 1
-    // Iniciar reproducción ADPCM
     SoundPlayStart();
 #endif
 
     while (TRUE) {
-        // Decodificar el siguiente bloque (en el buffer que no suena)
+        // --------------------------------------------------------------
+        // 1. Esperar el próximo VBlank (nos da una cadencia de ~60 Hz)
+        // --------------------------------------------------------------
+        VBlankIntrWait();
+
+        // --------------------------------------------------------------
+        // 2. Actualizar audio ADPCM CADA VBlank (como en el original)
+        // --------------------------------------------------------------
 #if AUDIO_FORMAT == 1
         AdpcmDecoder_mixer();
 #endif
 
-        const u8 *frameData = video_data + frame_offsets[sFrame];
-        VideoRenderer_render_frame(frameData);
+        // --------------------------------------------------------------
+        // 3. Lógica de vídeo: solo cuando sShouldCopy está activo
+        //    (cada ~10 VBlanks, es decir, ~6 fps)
+        // --------------------------------------------------------------
+        if (sShouldCopy) {
+            sShouldCopy = FALSE;
 
-        while (!sShouldCopy && !sFreePlayMode) {
-            if (VideoDecoder_is_rgb555_codebook_preloaded()) {
-                VBlankIntrWait(); continue;
-            }
-            if (VideoDecoder_get_next_i_frame() == -1) {
-                VideoDecoder_find_next_i_frame(video_data, sFrame + 1);
-                if (!sShouldCopy) VBlankIntrWait();
-                continue;
-            }
-            VideoDecoder_preload_codebook(
-                video_data + frame_offsets[VideoDecoder_get_next_i_frame()]);
-        }
-        sShouldCopy = FALSE;
+            const u8 *frameData = video_data + frame_offsets[sFrame];
+            VideoRenderer_render_frame(frameData);
 
-        DmaCopy32(3, VideoRenderer_get_buffer(), (void *)VRAM,
-                  DISPLAY_WIDTH * DISPLAY_HEIGHT * sizeof(u16));
+            DmaCopy32(3, VideoRenderer_get_buffer(), (void *)VRAM,
+                      DISPLAY_WIDTH * DISPLAY_HEIGHT * sizeof(u16));
 
 #ifdef FRAME_AUDIO_OFFSET_COUNT
-        if (sDelayedFrame || sForceAudioSync) {
-            if (!sAudioMuted) {
+            if (sDelayedFrame || sForceAudioSync) {
+                if (!sAudioMuted) {
 #if AUDIO_FORMAT == 0
-                SoundPlay(audio_data + frame_audio_offsets[sFrame]);
-#elif AUDIO_FORMAT == 1
-                Debug_PutWord(50, MIXBUF_SIZE);
-                Debug_PutWord(51, TIMER_VALUE);
-                Debug_PutWord(52, VIDEO_FPS);
+                    SoundPlay(audio_data + frame_audio_offsets[sFrame]);
 #elif AUDIO_FORMAT == 2
-                u32 pcm_offset = UlcGetPcmOffset(frame_audio_offsets[sFrame]);
-                SoundPlayPcmOffset(pcm_offset);
+                    u32 pcm_offset = UlcGetPcmOffset(frame_audio_offsets[sFrame]);
+                    SoundPlayPcmOffset(pcm_offset);
 #endif
-            } else { SoundStop(); }
-            sForceAudioSync = FALSE;
-            sDelayedFrame   = 0;
-        }
+                } else {
+                    SoundStop();
+                }
+                sForceAudioSync = FALSE;
+                sDelayedFrame   = 0;
+            }
 #endif
 
-        sFrame++;
-        if (sFrame >= VIDEO_FRAME_COUNT) {
-            sFrame = 0;
-            SoundStop();
+            sFrame++;
+            if (sFrame >= VIDEO_FRAME_COUNT) {
+                sFrame = 0;
+                SoundStop();
 #if AUDIO_FORMAT == 1
-            // Reiniciar completamente el decoder
-            AdpcmDecoder_init();
-            AdpcmDecoder_decodeBlock(gMixBuf[0]);
-            AdpcmDecoder_decodeBlock(gMixBuf[1]);  // Predecodificar el segundo buffer
-            gCurMixBuf = 0;
-            SoundPlayStart();  // Reiniciar el DMA
+                AdpcmDecoder_init();
+                gCurMixBuf = 0;
+                SoundPlayStart();
 #endif
-            VideoDecoder_reset_codebook();
-            sForceAudioSync = TRUE;
+                VideoDecoder_reset_codebook();
+                sForceAudioSync = TRUE;
+            }
         }
 
+        // --------------------------------------------------------------
+        // 4. Precarga de codebook (se ejecuta cuando es necesario)
+        //    sin bloquear el flujo de audio
+        // --------------------------------------------------------------
+        if (!sShouldCopy && !sFreePlayMode) {
+            if (!VideoDecoder_is_rgb555_codebook_preloaded()) {
+                if (VideoDecoder_get_next_i_frame() == -1) {
+                    VideoDecoder_find_next_i_frame(video_data, sFrame + 1);
+                } else {
+                    VideoDecoder_preload_codebook(
+                        video_data + frame_offsets[VideoDecoder_get_next_i_frame()]);
+                }
+            }
+        }
+
+        // --------------------------------------------------------------
+        // 5. Controles de teclado (se ejecutan a 60 Hz, respuesta rápida)
+        // --------------------------------------------------------------
         REG_KEYINPUT;
         u16 keys    = ~REG_KEYINPUT & KEY_MASK_ALL;
         u16 pressed = keys & ~sPrevKeys;
@@ -178,9 +192,7 @@ void RunVideoPlayer(void) {
             VideoDecoder_reset_codebook();
 #if AUDIO_FORMAT == 1
             AdpcmDecoder_init();
-            AdpcmDecoder_decodeBlock(gMixBuf[0]);
             gCurMixBuf = 0;
-            AdpcmDecoder_vblank();
 #endif
             sForceAudioSync = TRUE;
             sPrevKeys = keys; continue;
@@ -196,9 +208,7 @@ void RunVideoPlayer(void) {
             VideoDecoder_reset_codebook();
 #if AUDIO_FORMAT == 1
             AdpcmDecoder_init();
-            AdpcmDecoder_decodeBlock(gMixBuf[0]);
             gCurMixBuf = 0;
-            AdpcmDecoder_vblank();
 #endif
             sForceAudioSync = TRUE;
         }
@@ -211,7 +221,6 @@ int main(void) {
     INTR_VECTOR = VBlankIntrHandler;
     REG_DISPSTAT |= DISPSTAT_VBLANK_INTR;
     
-    // HABILITAR VBLANK Y DMA1
     REG_IE = INTR_FLAG_VBLANK | INTR_FLAG_DMA1;
     
     REG_IME = 1;

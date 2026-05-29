@@ -3,17 +3,10 @@
 
 #include "gba/types.h"
 #include "audio_data.h"
-#include "video_data.h"
 
 #if AUDIO_FORMAT == 1
 
-// Calcular samples por frame usando solo preprocesador
-// VIDEO_FPS está en unidades de 10000 (ej: 59727 = 5.9727 fps)
-// samples = (SAMPLE_RATE * 10000) / VIDEO_FPS
-#define SAMPLES_PER_FRAME_TMP ((11025 * 10000) / VIDEO_FPS)
-
-// Ajustar a múltiplo de 4 para DMA
-#define MIXBUF_SIZE (((SAMPLES_PER_FRAME_TMP) + 3) & ~3)
+#define MIXBUF_SIZE 304
 
 extern s8 gMixBuf[2][MIXBUF_SIZE];
 extern u32 gCurMixBuf;

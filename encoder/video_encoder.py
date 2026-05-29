@@ -47,6 +47,38 @@ from video_encoder_utils import extract_frames_from_video
 from core_encoder import DEFAULT_UNIFIED_CODEBOOK_SIZE, DEFAULT_ENABLED_SEGMENTS_BITMAP, DEFAULT_ENABLED_MEDIUM_SEGMENTS_BITMAP
 from motion_compensation import DEFAULT_UPDATE_THRESHOLD
 
+def parse_sample_rate(value):
+    """
+    Parse sample rate from string like '11k', '22k', '18k', '44k', or raw number.
+    Returns integer sample rate.
+    """
+    if isinstance(value, int):
+        return value
+    
+    value = str(value).lower().strip()
+    
+    # Handle shortcuts like 11k, 22k, 18k, 44k
+    import re
+    match = re.match(r'^(\d+)\s*k$', value)
+    if match:
+        rate = int(match.group(1))
+        if rate == 11:
+            return 11025
+        elif rate == 18:
+            return 18157
+        elif rate == 22:
+            return 22050
+        elif rate == 44:
+            return 44100
+        else:
+            return rate * 1000
+    
+    # Handle raw number
+    try:
+        return int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"Invalid sample rate: {value}. Use numbers like 11025, 18157, or shortcuts like 11k, 18k, 22k, 44k")
+
 def main():
     global _tmp_dir
 
@@ -87,8 +119,9 @@ def main():
                    help="Disable motion compensation")
     pa.add_argument("--motion-update-threshold", type=int, default=DEFAULT_UPDATE_THRESHOLD,
                    help="Motion compensation update threshold: max 2x2 blocks to update in 8x8 block (default 8)")
-    pa.add_argument("--audio-sample-rate", type=int, default=11025,
-                   help="Audio sample rate — snapped to 11025, 22050, or 44100 Hz. Default: 11025")
+    pa.add_argument("--audio-sample-rate", type=parse_sample_rate, default=11025,
+                   help="Audio sample rate. Use numbers like 11025, 18157, 22050, 44100, "
+                        "or shortcuts: 11k, 18k, 22k, 44k. Default: 11025 (11k)")
     pa.add_argument("--audio-format", choices=["pcm", "adpcm", "ulc"], default="pcm",
                    help="Audio format: 'pcm' (8-bit signed, default), 'adpcm' "
                         "(IMA ADPCM 4-bit, ~50%% smaller), or 'ulc' "

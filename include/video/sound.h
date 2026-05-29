@@ -18,7 +18,7 @@ static inline void SoundStop(void) {
     REG_TM0CNT_H  = 0;
 }
 
-#if AUDIO_FORMAT == 0
+#if AUDIO_FORMAT == 0   // PCM 8-bit signed
 static inline void SoundPlay(const u8 *data) {
     SoundStop();
     REG_TM0CNT_L = TimerReload(SAMPLE_RATE);
@@ -28,41 +28,23 @@ static inline void SoundPlay(const u8 *data) {
          DMA_SRC_INC | DMA_DEST_FIXED | DMA_REPEAT) << 16);
 }
 
-#elif AUDIO_FORMAT == 1
+#elif AUDIO_FORMAT == 1   // ADPCM (IMA9) - exactamente como Damian Yerrick
 #include "adpcm_decoder.h"
-#include "debug.h"
-#include "video_data.h"
 
-// Calcular el valor del timer usando solo preprocesador
-#define CPU_FREQ 16777216
-#define TIMER_CYCLES_PER_SAMPLE (CPU_FREQ / 11025)
-#define TIMER_CYCLES_PER_FRAME (TIMER_CYCLES_PER_SAMPLE * MIXBUF_SIZE)
-#define TIMER_VALUE ((u16)(0x10000 - TIMER_CYCLES_PER_FRAME))
+#define MIXBUF_SIZE 304
+#define SAMPLE_TIME 924
+#define TIMER_VALUE ((u16)(0x10000 - SAMPLE_TIME))
 
 static inline void SoundPlayStart(void) {
-    Debug_PutWord(40, 0xAAAA0001);
-    Debug_PutWord(41, MIXBUF_SIZE);
-    Debug_PutWord(42, TIMER_CYCLES_PER_FRAME);
-    Debug_PutWord(43, TIMER_VALUE);
-    Debug_PutWord(44, (0x10000 - TIMER_VALUE));
     AdpcmDecoder_init();
-    AdpcmDecoder_decodeBlock(gMixBuf[0]);
-    
-    REG_TM0CNT_L = TimerReload(SAMPLE_RATE);
+    // Timer0 a 16 MHz, sin prescaler
+    REG_TM0CNT_L = TIMER_VALUE;
     REG_TM0CNT_H = TIMER_ENABLE;
-    
+    // El DMA se configurará en el primer VBlank (AdpcmDecoder_vblank)
     REG_DMA1CNT_H = 0;
-    REG_DMA1SAD = (u32)gMixBuf[0];
-    REG_DMA1DAD = 0x040000A0;
-    REG_DMA1CNT_L = MIXBUF_SIZE / 4;
-    REG_DMA1CNT_H = DMA_DEST_FIXED | DMA_SRC_INC | DMA_REPEAT | DMA_32BIT | DMA_START_SPECIAL | DMA_ENABLE;
-    
-    gCurMixBuf = 0;
-    
-    Debug_PutWord(40, 0xAAAA0002);
 }
 
-#elif AUDIO_FORMAT == 2
+#elif AUDIO_FORMAT == 2   // ULC
 #include "ulc_decoder.h"
 #include "debug.h"
 

@@ -16,6 +16,7 @@ import subprocess
 import tempfile
 import os
 import struct
+import re
 from pathlib import Path
 from pydub import AudioSegment
 import numpy as np
@@ -23,7 +24,6 @@ import numpy as np
 
 # ---------------------------------------------------------------------------
 # IMA ADPCM encoder (IMA9 - compatible with Damian Yerrick's decoder)
-# Uses step indices: -1,-1,-1,-1,2,4,7,12
 # ---------------------------------------------------------------------------
 
 _STEP_ADJ = [-1, -1, -1, -1, 2, 4, 7, 12]  # IMA9
@@ -40,36 +40,32 @@ _STEP_TAB = [
     15289,16818,18500,20350,22385,24623,27086,29794,32767,
 ]
 
-
 def ima9_rescale(step, code):
     """IMA9 rescale function (matches GBA decoder)"""
     diff = step >> 3
-    if code & 1: diff += step >> 2
-    if code & 2: diff += step >> 1
-    if code & 4: diff += step
-    if (code & 7) == 7: diff += step >> 1
-    if code & 8: diff = -diff
+    if code & 1:
+        diff += step >> 2
+    if code & 2:
+        diff += step >> 1
+    if code & 4:
+        diff += step
+    if (code & 7) == 7:
+        diff += step >> 1
+    if code & 8:
+        diff = -diff
     return diff
 
-
 def encode_adpcm(pcm16: np.ndarray) -> bytes:
-    """
-    Encode int16 PCM → IMA ADPCM nibbles (IMA9 format).
-    
-    Output format: little-endian packed nibbles.
-      byte N: bits[3:0] = sample 2N,  bits[7:4] = sample 2N+1.
-    Output size = ceil(len(pcm16) / 2) bytes, 4-byte aligned.
-    """
     predictor = 0
-    step_idx  = 0
-    out       = bytearray()
-    cur_byte  = 0
+    step_idx = 0
+    out = bytearray()
+    cur_byte = 0
 
     for i, raw_sample in enumerate(pcm16):
         sample = int(raw_sample)
 
         step_idx = max(0, min(88, step_idx))
-        step     = _STEP_TAB[step_idx]
+        step = _STEP_TAB[step_idx]
 
         diff = sample - predictor
         sign = 0
@@ -77,39 +73,71 @@ def encode_adpcm(pcm16: np.ndarray) -> bytes:
             sign = 8
             diff = -diff
 
-        # Quantise: code in [0..7]
-        # Use 4 * diff / step like standard IMA
-        code = 4 * diff // step
+        # Cuantización IMA9: 4 * diff // step (no 8)
+        code = (4 * diff) // step
         if code > 7:
             code = 7
-        # IMA9: code 7 maps to step >> 1 extra
+        
+        # IMA9: code 7 se convierte a 6 (mapeo especial)
         if code == 7:
-            code = 6  # IMA9 specific
+            code = 6
 
-        # Reconstruct using IMA9 rescale (same as decoder)
+        # Reconstrucción IMA9 (debe coincidir con el decoder)
         recon = ima9_rescale(step, code | sign)
 
         predictor += recon
-        if predictor < -32768: predictor = -32768
-        if predictor > 32767: predictor = 32767
+        if predictor < -32768:
+            predictor = -32768
+        if predictor > 32767:
+            predictor = 32767
         step_idx += _STEP_ADJ[code]
 
         nibble = code | sign
 
-        if i & 1:  # odd sample → high nibble
+        if i & 1:
             out.append((nibble << 4) | cur_byte)
-        else:      # even sample → stash as low nibble
+        else:
             cur_byte = nibble
 
-    # Flush last nibble if odd number of samples
     if len(pcm16) & 1:
         out.append(cur_byte)
 
-    # 4-byte align
     while len(out) % 4 != 0:
         out.append(0x00)
 
     return bytes(out)
+
+
+def parse_sample_rate(value):
+    """
+    Parse sample rate from string like '11k', '22k', '18k', '44k', or raw number.
+    Returns integer sample rate.
+    """
+    if isinstance(value, int):
+        return value
+    
+    value = str(value).lower().strip()
+    
+    # Handle shortcuts like 11k, 22k, 18k, 44k
+    match = re.match(r'^(\d+)\s*k$', value)
+    if match:
+        rate = int(match.group(1))
+        if rate == 11:
+            return 11025
+        elif rate == 18:
+            return 18157
+        elif rate == 22:
+            return 22050
+        elif rate == 44:
+            return 44100
+        else:
+            return rate * 1000
+    
+    # Handle raw number
+    try:
+        return int(value)
+    except ValueError:
+        raise ValueError(f"Invalid sample rate: {value}. Use numbers like 11025, 18157, or shortcuts like 11k, 18k, 22k, 44k")
 
 
 class AudioEncoder:
@@ -122,16 +150,15 @@ class AudioEncoder:
                 Decoded to PCM in EWRAM at GBA startup; played via DMA.
     """
 
-    VALID_RATES  = [11025, 22050, 44100]
     FORMAT_PCM   = "pcm"
     FORMAT_ADPCM = "adpcm"
     FORMAT_ULC   = "ulc"
 
     def __init__(self, sample_rate: int = 11025, audio_format: str = "pcm",
                  ulc_bitrate: int = 32, ulc_blocksize: int = 512):
-        self.sample_rate = min(self.VALID_RATES, key=lambda x: abs(x - sample_rate))
-        if self.sample_rate != sample_rate:
-            print(f"  Audio rate snapped: {sample_rate} Hz → {self.sample_rate} Hz")
+        # Parse sample rate (supports '11k', '18k', '22k', '44k' or raw number)
+        self.sample_rate = parse_sample_rate(sample_rate)
+        print(f"  Sample rate : {self.sample_rate} Hz")
 
         if audio_format not in (self.FORMAT_PCM, self.FORMAT_ADPCM, self.FORMAT_ULC):
             raise ValueError(
@@ -217,7 +244,6 @@ class AudioEncoder:
     #   10h  u16  nChan
     #   12h  u16  RateKbps
     #   14h  u32  StreamOffs  (byte offset of stream start from file start)
-    _ULC_HEADER_FMT    = "<IHHIIHHII"   # wrong — fix below
     _ULC_HEADER_STRUCT = struct.Struct("<IHHIIHHI")  # 4+2+2+4+4+2+2+4 = 24 bytes
 
     def _parse_ulc_header(self, ulc_bytes: bytes) -> dict:

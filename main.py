@@ -114,6 +114,8 @@ def build_gba():
                 env=env, cwd=str(Path(__file__).parent)
             )
             print(result.stdout)
+            if result.stderr:
+                print("Build warnings:", result.stderr)
             gba_files = list(Path(__file__).parent.glob("*.gba"))
             if gba_files:
                 print(f"✓ GBA ROM created: {gba_files[0].name}")
@@ -157,13 +159,13 @@ def encode_video(input_path, output_base="video/video_data", **kwargs):
     cmd = [sys.executable, str(encoder_path), str(input_path)]
     
     # Add optional arguments
-    if kwargs.get("fps") is not None:          # None = use source FPS snapped to GBA-native
+    if kwargs.get("fps") is not None:
         cmd.extend(["--fps", str(kwargs["fps"])])
     if kwargs.get("duration") is not None:
         cmd.extend(["--duration", str(kwargs["duration"])])
     if kwargs.get("i_frame_interval"):
         cmd.extend(["--i-frame-interval", str(kwargs["i_frame_interval"])])
-    if kwargs.get("audio_sample_rate"):
+    if kwargs.get("audio_sample_rate") is not None:
         cmd.extend(["--audio-sample-rate", str(kwargs["audio_sample_rate"])])
     if kwargs.get("audio_format"):
         cmd.extend(["--audio-format", str(kwargs["audio_format"])])
@@ -173,7 +175,7 @@ def encode_video(input_path, output_base="video/video_data", **kwargs):
         cmd.extend(["--ulc-blocksize", str(kwargs["ulc_blocksize"])])
     if kwargs.get("no_audio"):
         cmd.append("--no-audio")
-    if kwargs.get("dither", True):             # dither on by default
+    if kwargs.get("dither", True):
         cmd.append("--dither")
     if kwargs.get("max_workers"):
         cmd.extend(["--max-workers", str(kwargs["max_workers"])])
@@ -230,7 +232,7 @@ def main():
     parser = argparse.ArgumentParser(
         description="Convert video to GBA ROM",
         formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog="Default behavior: encode full video at source FPS with dithering and 16 kHz audio."
+        epilog="Default behavior: encode full video at source FPS with dithering and 11025 Hz audio."
     )
     parser.add_argument("input", help="Input video file (MP4, AVI, etc.)")
     parser.add_argument("--duration", type=parse_duration, default=None,
@@ -241,9 +243,9 @@ def main():
                             "Default: 11.9455 fps (597275/5)")
     parser.add_argument("--i-frame-interval", type=int, default=60,
                        help="Frames between I-frames (default: 60)")
-    parser.add_argument("--audio-sample-rate", type=int, default=11025,
-                       help="Audio sample rate — snapped to nearest GBA-native value "
-                            "(11025, 22050, 44100 Hz). Default: 11025 Hz")
+    parser.add_argument("--audio-sample-rate", type=str, default="11025",
+                       help="Audio sample rate. Use numbers like 11025, 18157, 22050, 44100, "
+                            "or shortcuts: 11k, 18k, 22k, 44k. Default: 11025 (11k)")
     parser.add_argument("--audio-format", choices=["pcm", "adpcm", "ulc"], default="pcm",
                        help="Audio format: 'pcm' (8-bit signed, default), 'adpcm' "
                             "(IMA ADPCM 4-bit, ~50%% smaller), or 'ulc' "
