@@ -45,6 +45,7 @@ void  VideoDecoder_init(void);
 void  VideoDecoder_reset_codebook(void);
 void  VideoDecoder_decode_frame(const u8 *frameData, u16 *dst);
 void  VideoDecoder_preload_codebook(const u8 *src);
+void  VideoDecoder_preload_codebook_blocking(const u8 *src);
 void  VideoDecoder_load_codebook_and_convert(const u8 *src);
 void  VideoDecoder_find_next_i_frame(const u8 *videoData, s32 startFrame);
 

@@ -232,12 +232,20 @@ class AudioEncoder:
                 for i in range(frame_count):
                     ts  = i / frame_count * duration
                     off = int(ts * self.bytes_per_second)
+                    # ADPCM: cada byte contiene 2 samples (nibble bajo + nibble alto).
+                    # El offset debe ser par para que el decoder lea los nibbles
+                    # en el orden correcto. Un offset impar invierte los nibbles
+                    # y hace que el predictor diverja → audio distorsionado/atenuado.
+                    if self.audio_format == self.FORMAT_ADPCM:
+                        off &= ~1  # redondear hacia abajo al byte par más cercano
                     frame_audio_offsets.append(min(off, total - 1))
 
             i_frame_audio_offsets = []
             if i_frame_timestamps:
                 for ts in i_frame_timestamps:
                     off = int(ts * self.bytes_per_second)
+                    if self.audio_format == self.FORMAT_ADPCM:
+                        off &= ~1
                     i_frame_audio_offsets.append(min(off, total - 1))
 
             pcm_size = len(pcm16)

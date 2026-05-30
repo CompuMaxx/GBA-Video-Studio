@@ -30,6 +30,7 @@ static const unsigned short sImaStepTable[89] = {
 // Estado del decodificador — extern desde adpcm_decoder.c
 extern int sLastSample;
 extern int sLastIndex;
+extern u32 gSkipNextVblankSwap;
 
 static inline int Ima9Rescale(int step, unsigned int code) {
     int diff = step >> 3;
@@ -92,9 +93,17 @@ void AdpcmDecoder_decodeBlock(s8 *dst) {
 
 // Swap de buffers + reconfiguración del DMA. Llamada al inicio del ISR.
 void AdpcmDecoder_vblank(void) {
-    // gCurMixBuf apunta al buffer que el DMA está reproduciendo.
-    // Hacemos swap: el buffer recién decodificado (^1) pasa a reproducirse.
-    gCurMixBuf ^= 1;
+    // Bandera para saltar swap después de seek
+    extern u32 gSkipNextVblankSwap;
+    
+    if (gSkipNextVblankSwap) {
+        // No hacer swap, solo reconfigurar DMA con buffer actual
+        gSkipNextVblankSwap = 0;
+    } else {
+        // gCurMixBuf apunta al buffer que el DMA está reproduciendo.
+        // Hacemos swap: el buffer recién decodificado (^1) pasa a reproducirse.
+        gCurMixBuf ^= 1;
+    }
 
     REG_DMA1CNT_H = 0;
     REG_DMA1SAD   = (u32)gMixBuf[gCurMixBuf];
