@@ -169,10 +169,6 @@ def encode_video(input_path, output_base="video/video_data", **kwargs):
         cmd.extend(["--audio-sample-rate", str(kwargs["audio_sample_rate"])])
     if kwargs.get("audio_format"):
         cmd.extend(["--audio-format", str(kwargs["audio_format"])])
-    if kwargs.get("ulc_bitrate"):
-        cmd.extend(["--ulc-bitrate", str(kwargs["ulc_bitrate"])])
-    if kwargs.get("ulc_blocksize"):
-        cmd.extend(["--ulc-blocksize", str(kwargs["ulc_blocksize"])])
     if kwargs.get("no_audio"):
         cmd.append("--no-audio")
     if kwargs.get("dither", True):
@@ -246,14 +242,9 @@ def main():
     parser.add_argument("--audio-sample-rate", type=str, default="11025",
                        help="Audio sample rate. Use numbers like 11025, 18157, 22050, 44100, "
                             "or shortcuts: 11k, 18k, 22k, 44k. Default: 11025 (11k)")
-    parser.add_argument("--audio-format", choices=["pcm", "adpcm", "ulc"], default="pcm",
-                       help="Audio format: 'pcm' (8-bit signed, default), 'adpcm' "
-                            "(IMA ADPCM 4-bit, ~50%% smaller), or 'ulc' "
-                            "(ULC MDCT codec, best quality/size ratio)")
-    parser.add_argument("--ulc-bitrate", type=int, default=32,
-                       help="ULC target bitrate in kbps (default: 32). Only used with --audio-format ulc")
-    parser.add_argument("--ulc-blocksize", type=int, default=512,
-                       help="ULC block size in samples, power of 2 (default: 512). Only used with --audio-format ulc")
+    parser.add_argument("--audio-format", choices=["pcm", "adpcm"], default="pcm",
+                       help="Audio format: 'pcm' (8-bit signed, default) or 'adpcm' "
+                            "(IMA ADPCM 4-bit, ~50%% smaller)")
     parser.add_argument("--no-audio", action="store_true",
                        help="Skip audio encoding")
     parser.add_argument("--no-dither", action="store_true",
@@ -290,8 +281,6 @@ def main():
         "i_frame_interval": args.i_frame_interval,
         "audio_sample_rate": args.audio_sample_rate,
         "audio_format": args.audio_format,
-        "ulc_bitrate": args.ulc_bitrate,
-        "ulc_blocksize": args.ulc_blocksize,
         "no_audio": args.no_audio,
         "dither": not args.no_dither,
         "max_workers": args.max_workers,

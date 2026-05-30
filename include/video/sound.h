@@ -28,7 +28,7 @@ static inline void SoundPlay(const u8 *data) {
          DMA_SRC_INC | DMA_DEST_FIXED | DMA_REPEAT) << 16);
 }
 
-#elif AUDIO_FORMAT == 1   // ADPCM (IMA9) - exactamente como Damian Yerrick
+#elif AUDIO_FORMAT == 1   // IMA ADPCM 4-bit
 #include "adpcm_decoder.h"
 
 static inline void SoundPlayStart(void) {
@@ -41,33 +41,6 @@ static inline void SoundPlayStart(void) {
     REG_DMA1CNT_H = 0;
 }
 
-#elif AUDIO_FORMAT == 2   // ULC
-#include "ulc_decoder.h"
-#include "debug.h"
-
-static inline void SoundPlayPcmOffset(u32 pcm_offset) {
-    SoundStop();
-    
-    Debug_PutWord(30, pcm_offset);
-    Debug_PutWord(31, gUlcPcmLen);
-    
-    if (pcm_offset >= gUlcPcmLen) pcm_offset = 0;
-    pcm_offset &= ~3u;
-    
-    if (gUlcPcmLen > 0 && pcm_offset < gUlcPcmLen) {
-        s8* buf = (s8*)gUlcPcmBuf + pcm_offset;
-        Debug_PutWord(32, buf[0] | (buf[1] << 8) | (buf[2] << 16) | (buf[3] << 24));
-    }
-    
-    REG_TM0CNT_L = TimerReload(SAMPLE_RATE);
-    REG_TM0CNT_H = TIMER_ENABLE;
-    
-    DmaSet(1, (const u8 *)gUlcPcmBuf + pcm_offset, &REG_FIFO_A,
-        (DMA_ENABLE | DMA_START_SPECIAL | DMA_32BIT |
-         DMA_SRC_INC | DMA_DEST_FIXED | DMA_REPEAT) << 16);
-    
-    Debug_PutWord(33, 0x0000AAAA);
-}
 #endif
 
 #endif // GUARD_SOUND_H

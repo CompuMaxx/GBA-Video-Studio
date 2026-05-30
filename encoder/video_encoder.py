@@ -122,14 +122,9 @@ def main():
     pa.add_argument("--audio-sample-rate", type=parse_sample_rate, default=11025,
                    help="Audio sample rate. Use numbers like 11025, 18157, 22050, 44100, "
                         "or shortcuts: 11k, 18k, 22k, 44k. Default: 11025 (11k)")
-    pa.add_argument("--audio-format", choices=["pcm", "adpcm", "ulc"], default="pcm",
-                   help="Audio format: 'pcm' (8-bit signed, default), 'adpcm' "
-                        "(IMA ADPCM 4-bit, ~50%% smaller), or 'ulc' "
-                        "(ULC MDCT codec, best quality/size ratio)")
-    pa.add_argument("--ulc-bitrate", type=int, default=32,
-                   help="ULC target bitrate in kbps (default: 32). Only used with --audio-format ulc")
-    pa.add_argument("--ulc-blocksize", type=int, default=512,
-                   help="ULC block size in samples, power of 2 (default: 512). Only used with --audio-format ulc")
+    pa.add_argument("--audio-format", choices=["pcm", "adpcm"], default="pcm",
+                   help="Audio format: 'pcm' (8-bit signed, default) or 'adpcm' "
+                        "(IMA ADPCM 4-bit, ~50%% smaller)")
     pa.add_argument("--no-audio", action="store_true",
                    help="Disable audio extraction")
     pa.add_argument("--audio-only", action="store_true",
@@ -142,9 +137,7 @@ def main():
     if args.audio_only:
         from audio_encoder import AudioEncoder
         audio_encoder = AudioEncoder(sample_rate=args.audio_sample_rate,
-                                     audio_format=args.audio_format,
-                                     ulc_bitrate=args.ulc_bitrate,
-                                     ulc_blocksize=args.ulc_blocksize)
+                                     audio_format=args.audio_format)
         full_duration = args.duration is None
         frames, actual_output_fps, mmap_path = extract_frames_from_video(
             args.input, args.duration, args.fps, full_duration, args.dither
@@ -181,9 +174,7 @@ def main():
     if not args.no_audio:
         from audio_encoder import AudioEncoder
         audio_encoder = AudioEncoder(sample_rate=args.audio_sample_rate,
-                                     audio_format=args.audio_format,
-                                     ulc_bitrate=args.ulc_bitrate,
-                                     ulc_blocksize=args.ulc_blocksize)
+                                     audio_format=args.audio_format)
         audio_data, i_frame_audio_offsets, frame_audio_offsets = audio_encoder.extract_audio_from_video(
             args.input, audio_duration, frame_count=len(frames), volume_percent=args.volume,
             temp_dir=_tmp_dir)

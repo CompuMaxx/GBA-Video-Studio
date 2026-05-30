@@ -13,9 +13,6 @@
 #include "adpcm_decoder.h"
 #endif
 
-#if AUDIO_FORMAT == 2
-#include "ulc_decoder.h"
-#endif
 
 static volatile u32   sVbl            = 0;
 static volatile u32   sAcc            = 0;
@@ -96,9 +93,6 @@ void RunVideoPlayer(void) {
                     SoundPlay(audio_data + frame_audio_offsets[sFrame]);
 #elif AUDIO_FORMAT == 1
                     AdpcmDecoder_seek(frame_audio_offsets[sFrame]);
-#elif AUDIO_FORMAT == 2
-                    u32 pcm_offset = UlcGetPcmOffset(frame_audio_offsets[sFrame]);
-                    SoundPlayPcmOffset(pcm_offset);
 #endif
                 } else {
                     SoundStop();

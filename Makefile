@@ -30,9 +30,8 @@ MUSIC		:=
 # Detect AUDIO_FORMAT from the generated header so we only compile the
 # source files that are actually needed for the selected audio codec.
 #
-#   AUDIO_FORMAT 0 → PCM      : sound.c only
-#   AUDIO_FORMAT 1 → ADPCM    : sound.c + adpcm_decoder.c + adpcm_decoder.iwram.c
-#   AUDIO_FORMAT 2 → ULC      : sound.c + ulc_decoder.c + src/ulc + src/libulc
+#   AUDIO_FORMAT 0 → PCM   : sound.c only
+#   AUDIO_FORMAT 1 → ADPCM : sound.c + adpcm_decoder.c + adpcm_decoder.iwram.c
 # ---------------------------------------------------------------------------
 # Only detect from the header in the top-level invocation; the sub-make
 # inherits the exported value and skips re-detection.
@@ -51,18 +50,13 @@ export AUDIO_FORMAT
 SOURCES_BASE := src
 
 # Per-format extra sources
-ifeq ($(AUDIO_FORMAT),2)
-  SOURCES_AUDIO := src/ulc src/libulc
-  $(info Audio format: ULC (2))
-else ifeq ($(AUDIO_FORMAT),1)
-  SOURCES_AUDIO :=
+ifeq ($(AUDIO_FORMAT),1)
   $(info Audio format: ADPCM (1))
 else
-  SOURCES_AUDIO :=
   $(info Audio format: PCM (0))
 endif
 
-SOURCES := $(SOURCES_BASE) $(SOURCES_AUDIO)
+SOURCES := $(SOURCES_BASE)
 
 #---------------------------------------------------------------------------------
 # options for code generation
@@ -119,22 +113,16 @@ BINFILES	:=	$(foreach dir,$(DATA),$(notdir $(wildcard $(dir)/*.*)))
 
 # ---------------------------------------------------------------------------
 # Filter audio-specific source files based on AUDIO_FORMAT.
-# All three codec files live in src/ so the wildcard picks them up always;
-# remove the ones that don't belong to the active format.
+# adpcm_decoder files live in src/ so the wildcard picks them up always;
+# remove them when not needed.
 # ---------------------------------------------------------------------------
-# Files that are format-specific (never compile all three at once)
 ADPCM_CFILES := adpcm_decoder.c adpcm_decoder.iwram.c
-ULC_CFILES   := ulc_decoder.c
 
 ifeq ($(AUDIO_FORMAT),1)
-  # ADPCM: keep adpcm files, remove ulc
-  CFILES := $(filter-out $(ULC_CFILES),$(CFILES))
-else ifeq ($(AUDIO_FORMAT),2)
-  # ULC: keep ulc files, remove adpcm
-  CFILES := $(filter-out $(ADPCM_CFILES),$(CFILES))
+  # ADPCM: keep adpcm files
 else
-  # PCM: remove both adpcm and ulc
-  CFILES := $(filter-out $(ADPCM_CFILES) $(ULC_CFILES),$(CFILES))
+  # PCM: remove adpcm files
+  CFILES := $(filter-out $(ADPCM_CFILES),$(CFILES))
 endif
 
 ifneq ($(strip $(MUSIC)),)
