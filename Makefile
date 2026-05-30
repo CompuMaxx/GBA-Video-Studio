@@ -22,10 +22,47 @@ include $(DEVKITARM)/gba_rules
 #---------------------------------------------------------------------------------
 TARGET		:= $(notdir $(CURDIR))
 BUILD		:= build
-SOURCES		:= src src/ulc src/libulc
 INCLUDES	:= include include/video
 DATA		:= video
 MUSIC		:=
+
+# ---------------------------------------------------------------------------
+# Detect AUDIO_FORMAT from the generated header so we only compile the
+# source files that are actually needed for the selected audio codec.
+#
+#   AUDIO_FORMAT 0 → PCM      : sound.c only
+#   AUDIO_FORMAT 1 → ADPCM    : sound.c + adpcm_decoder.c + adpcm_decoder.iwram.c
+#   AUDIO_FORMAT 2 → ULC      : sound.c + ulc_decoder.c + src/ulc + src/libulc
+# ---------------------------------------------------------------------------
+# Only detect from the header in the top-level invocation; the sub-make
+# inherits the exported value and skips re-detection.
+ifndef AUDIO_FORMAT
+  AUDIO_DATA_H := $(CURDIR)/include/video/audio_data.h
+  AUDIO_FORMAT := $(shell grep -m1 'define AUDIO_FORMAT' $(AUDIO_DATA_H) 2>/dev/null | awk '{print $$3}')
+  ifeq ($(AUDIO_FORMAT),)
+    AUDIO_FORMAT := 0
+  endif
+endif
+
+# Export so the recursive sub-make inherits the value
+export AUDIO_FORMAT
+
+# Base sources (always compiled)
+SOURCES_BASE := src
+
+# Per-format extra sources
+ifeq ($(AUDIO_FORMAT),2)
+  SOURCES_AUDIO := src/ulc src/libulc
+  $(info Audio format: ULC (2))
+else ifeq ($(AUDIO_FORMAT),1)
+  SOURCES_AUDIO :=
+  $(info Audio format: ADPCM (1))
+else
+  SOURCES_AUDIO :=
+  $(info Audio format: PCM (0))
+endif
+
+SOURCES := $(SOURCES_BASE) $(SOURCES_AUDIO)
 
 #---------------------------------------------------------------------------------
 # options for code generation
@@ -79,6 +116,26 @@ CFILES		:=	$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.c)))
 CPPFILES	:=	$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.cpp)))
 SFILES		:=	$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.s)))
 BINFILES	:=	$(foreach dir,$(DATA),$(notdir $(wildcard $(dir)/*.*)))
+
+# ---------------------------------------------------------------------------
+# Filter audio-specific source files based on AUDIO_FORMAT.
+# All three codec files live in src/ so the wildcard picks them up always;
+# remove the ones that don't belong to the active format.
+# ---------------------------------------------------------------------------
+# Files that are format-specific (never compile all three at once)
+ADPCM_CFILES := adpcm_decoder.c adpcm_decoder.iwram.c
+ULC_CFILES   := ulc_decoder.c
+
+ifeq ($(AUDIO_FORMAT),1)
+  # ADPCM: keep adpcm files, remove ulc
+  CFILES := $(filter-out $(ULC_CFILES),$(CFILES))
+else ifeq ($(AUDIO_FORMAT),2)
+  # ULC: keep ulc files, remove adpcm
+  CFILES := $(filter-out $(ADPCM_CFILES),$(CFILES))
+else
+  # PCM: remove both adpcm and ulc
+  CFILES := $(filter-out $(ADPCM_CFILES) $(ULC_CFILES),$(CFILES))
+endif
 
 ifneq ($(strip $(MUSIC)),)
 	export AUDIOFILES	:=	$(foreach dir,$(notdir $(wildcard $(MUSIC)/*.*)),$(CURDIR)/$(MUSIC)/$(dir))
