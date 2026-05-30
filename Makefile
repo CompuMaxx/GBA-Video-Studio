@@ -135,7 +135,33 @@ else
 
 $(OUTPUT).gba	:	$(OUTPUT).elf
 
+# Override the default %.elf rule from gba_rules to add --print-memory-usage
+# and display a formatted memory usage report after linking.
 $(OUTPUT).elf	:	$(OFILES)
+	@echo linking cartridge
+	@$(LD) $(LDFLAGS) -specs=gba.specs $(OFILES) $(LIBPATHS) $(LIBS) -o $@ \
+		-Wl,--print-memory-usage > $(DEPSDIR)/memuse.txt 2>&1 \
+		&& awk ' \
+		/^Memory region/ { \
+			printf "\n  %-8s  %14s  %12s  %s\n", "Region", "Used", "Total", "Used%"; \
+			printf "  %-8s  %14s  %12s  %s\n",   "--------","-------------- ","------------","------"; \
+			next \
+		} \
+		/rom:|ewram:|iwram:/ { \
+			region=$$1; used=$$2; uunit=$$3; size=$$4; sunit=$$5; pct=$$6; \
+			gsub(/%/,"",pct); gsub(/:/,"",region); \
+			if (uunit == "KB") used = used * 1024; \
+			else if (uunit == "MB") used = used * 1024 * 1024; \
+			uunit = "B"; \
+			if (region == "rom")        { color="\033[0;36m"; REGION="ROM";   } \
+			else if (region == "ewram") { color="\033[0;33m"; REGION="EWRAM"; } \
+			else                        { color="\033[0;32m"; REGION="IWRAM"; } \
+			printf "  " color "%-8s  %10s %-3s  %8s %-3s  %5s%%\033[0m\n", \
+				REGION, used, uunit, size, sunit, pct \
+		} \
+		END { printf "\n" } \
+		' $(DEPSDIR)/memuse.txt \
+		|| { cat $(DEPSDIR)/memuse.txt; exit 1; }
 
 $(OFILES_SOURCES) : $(HFILES)
 

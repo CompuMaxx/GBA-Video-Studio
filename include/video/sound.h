@@ -33,6 +33,9 @@ static inline void SoundPlay(const u8 *data) {
 
 static inline void SoundPlayStart(void) {
     AdpcmDecoder_init();
+    // gCurMixBuf = 0 tras init. El primer VBlank hará swap a 1 y reproducirá gMixBuf[1].
+    // Pre-decodificar el buffer 1 para que el primer VBlank tenga datos listos.
+    AdpcmDecoder_decodeBlock(gMixBuf[1]);
     REG_TM0CNT_L = TimerReload(SAMPLE_RATE);
     REG_TM0CNT_H = TIMER_ENABLE;
     REG_DMA1CNT_H = 0;

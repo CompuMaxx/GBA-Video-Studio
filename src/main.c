@@ -34,7 +34,7 @@ static u16   sDelayedFrame            = 0;
 
 IWRAM_CODE void VBlankIntrHandler(void) {
     u32 flags = REG_IF;
-    
+
     if (flags & INTR_FLAG_VBLANK) {
         ++sVbl;
         sAcc += VIDEO_FPS;
@@ -46,11 +46,15 @@ IWRAM_CODE void VBlankIntrHandler(void) {
         REG_IF = INTR_FLAG_VBLANK;
         INTR_CHECK |= INTR_FLAG_VBLANK;
     }
-    
+
 #if AUDIO_FORMAT == 1
+    // Swap de DMA + decodificación del siguiente bloque, ambos en el ISR.
+    // Esto garantiza que el audio siempre se decodifica a tiempo,
+    // sin importar cuánto tarde el render de video en el loop principal.
     AdpcmDecoder_vblank();
+    AdpcmDecoder_mixer();
 #endif
-    
+
     if (flags & INTR_FLAG_DMA1) {
         REG_IF = INTR_FLAG_DMA1;
     }
@@ -74,13 +78,6 @@ void RunVideoPlayer(void) {
         VBlankIntrWait();
 
         // ======================================================
-        // AUDIO: se llama en CADA VBlank (60 Hz) - INCONDICIONAL
-        // ======================================================
-#if AUDIO_FORMAT == 1
-        AdpcmDecoder_mixer();
-#endif
-
-        // ======================================================
         // VÍDEO: solo cuando sShouldCopy está activo
         // ======================================================
         if (sShouldCopy) {
@@ -100,7 +97,6 @@ void RunVideoPlayer(void) {
 #elif AUDIO_FORMAT == 1
                     AdpcmDecoder_seek(frame_audio_offsets[sFrame]);
 #elif AUDIO_FORMAT == 2
-
                     u32 pcm_offset = UlcGetPcmOffset(frame_audio_offsets[sFrame]);
                     SoundPlayPcmOffset(pcm_offset);
 #endif
@@ -118,11 +114,9 @@ void RunVideoPlayer(void) {
                 SoundStop();
 #if AUDIO_FORMAT == 1
                 AdpcmDecoder_init();
-                gCurMixBuf = 0;
                 SoundPlayStart();
 #endif
                 VideoDecoder_reset_codebook();
-                // Forzar precarga del primer frame I para evitar distorsión al reiniciar
                 VideoDecoder_preload_codebook(video_data + frame_offsets[0]);
                 sForceAudioSync = TRUE;
             }
@@ -191,7 +185,7 @@ void RunVideoPlayer(void) {
             VideoDecoder_reset_codebook();
 #if AUDIO_FORMAT == 1
             AdpcmDecoder_init();
-            gCurMixBuf = 0;
+            SoundPlayStart();
 #endif
             sForceAudioSync = TRUE;
             sPrevKeys = keys; continue;
@@ -207,7 +201,7 @@ void RunVideoPlayer(void) {
             VideoDecoder_reset_codebook();
 #if AUDIO_FORMAT == 1
             AdpcmDecoder_init();
-            gCurMixBuf = 0;
+            SoundPlayStart();
 #endif
             sForceAudioSync = TRUE;
         }
