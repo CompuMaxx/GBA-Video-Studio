@@ -176,6 +176,32 @@ def encode_video(input_path, output_base="video/video_data", **kwargs):
     if kwargs.get("max_workers"):
         cmd.extend(["--max-workers", str(kwargs["max_workers"])])
     
+    # New advanced arguments
+    if kwargs.get("diff_threshold") is not None:
+        cmd.extend(["--diff-threshold", str(kwargs["diff_threshold"])])
+    if kwargs.get("variance_threshold") is not None:
+        cmd.extend(["--variance-threshold", str(kwargs["variance_threshold"])])
+    if kwargs.get("no_motion_compensation"):
+        cmd.append("--no-motion-compensation")
+    if kwargs.get("motion_update_threshold") is not None:
+        cmd.extend(["--motion-update-threshold", str(kwargs["motion_update_threshold"])])
+    if kwargs.get("color_fallback_threshold") is not None:
+        cmd.extend(["--color-fallback-threshold", str(kwargs["color_fallback_threshold"])])
+    if kwargs.get("codebook_size") is not None:
+        cmd.extend(["--codebook-size", str(kwargs["codebook_size"])])
+    if kwargs.get("kmeans_max_iter") is not None:
+        cmd.extend(["--kmeans-max-iter", str(kwargs["kmeans_max_iter"])])
+    if kwargs.get("i_frame_weight") is not None:
+        cmd.extend(["--i-frame-weight", str(kwargs["i_frame_weight"])])
+    if kwargs.get("enabled_segments_bitmap") is not None:
+        cmd.extend(["--enabled-segments-bitmap", str(kwargs["enabled_segments_bitmap"])])
+    if kwargs.get("enabled_medium_segments_bitmap") is not None:
+        cmd.extend(["--enabled-medium-segments-bitmap", str(kwargs["enabled_medium_segments_bitmap"])])
+    if kwargs.get("force_i_threshold") is not None:
+        cmd.extend(["--force-i-threshold", str(kwargs["force_i_threshold"])])
+    if kwargs.get("volume") is not None:
+        cmd.extend(["--volume", str(kwargs["volume"])])
+
     cmd.append("--out")
     cmd.append(str(output_base))
     
@@ -236,7 +262,7 @@ def main():
     parser.add_argument("--fps", type=float, default=None,
                        help="Target FPS — snapped to nearest supported GBA-native value "
                             "(5.9727, 6.6364, 7.4659, 8.5325, 9.9546, 11.9455, 14.9319, 19.9092). "
-                            "Default: 11.9455 fps (597275/5)")
+                            "Default: 11.9455 fps")
     parser.add_argument("--i-frame-interval", type=int, default=60,
                        help="Frames between I-frames (default: 60)")
     parser.add_argument("--audio-sample-rate", type=str, default="11025",
@@ -256,6 +282,32 @@ def main():
     parser.add_argument("--max-workers", type=int, default=None,
                        help="Max parallel worker processes (default: CPU count - 1). "
                             "Reduce if you run out of memory.")
+    
+    # Advanced encoding parameters (passed directly to video_encoder.py)
+    parser.add_argument("--diff-threshold", type=float, default=2.5,
+                       help="Threshold for detecting changed 2x2 blocks (default: 2.5)")
+    parser.add_argument("--variance-threshold", type=float, default=10.0,
+                       help="Variance threshold for flat vs texture block (default: 10.0)")
+    parser.add_argument("--no-motion-compensation", action="store_true",
+                       help="Disable motion compensation (enabled by default)")
+    parser.add_argument("--motion-update-threshold", type=int, default=6,
+                       help="Motion compensation update threshold (default: 6)")
+    parser.add_argument("--color-fallback-threshold", type=float, default=10.0,
+                       help="Color block fallback distance threshold (default: 10.0)")
+    parser.add_argument("--codebook-size", type=int, default=256,
+                       help="Unified codebook size (default: 256)")
+    parser.add_argument("--kmeans-max-iter", type=int, default=200,
+                       help="K-means max iterations (default: 200)")
+    parser.add_argument("--i-frame-weight", type=int, default=3,
+                       help="I-frame block weight multiplier in clustering (default: 3)")
+    parser.add_argument("--enabled-segments-bitmap", type=int, default=0xFFFF,
+                       help="Bitmap of enabled small codebook segments (default: 0xFFFF)")
+    parser.add_argument("--enabled-medium-segments-bitmap", type=int, default=0x0F,
+                       help="Bitmap of enabled medium codebook segments (default: 0x0F)")
+    parser.add_argument("--force-i-threshold", type=float, default=0.7,
+                       help="Force I-frame when updated block ratio exceeds this (default: 0.7)")
+    parser.add_argument("--volume", type=float, default=100.0,
+                       help="Audio volume percent (default: 100)")
     
     args = parser.parse_args()
     
@@ -284,6 +336,19 @@ def main():
         "no_audio": args.no_audio,
         "dither": not args.no_dither,
         "max_workers": args.max_workers,
+        # Advanced args
+        "diff_threshold": args.diff_threshold,
+        "variance_threshold": args.variance_threshold,
+        "no_motion_compensation": args.no_motion_compensation,
+        "motion_update_threshold": args.motion_update_threshold,
+        "color_fallback_threshold": args.color_fallback_threshold,
+        "codebook_size": args.codebook_size,
+        "kmeans_max_iter": args.kmeans_max_iter,
+        "i_frame_weight": args.i_frame_weight,
+        "enabled_segments_bitmap": args.enabled_segments_bitmap,
+        "enabled_medium_segments_bitmap": args.enabled_medium_segments_bitmap,
+        "force_i_threshold": args.force_i_threshold,
+        "volume": args.volume,
     }
     
     if not encode_video(input_path, args.output, **encode_args):
