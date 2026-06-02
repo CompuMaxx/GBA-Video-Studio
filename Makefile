@@ -20,7 +20,7 @@ include $(DEVKITARM)/gba_rules
 # the makefile is found
 #
 #---------------------------------------------------------------------------------
-TARGET		:= $(notdir $(CURDIR))
+TARGET		:= GBA_Video
 BUILD		:= build
 INCLUDES	:= include include/video
 DATA		:= video

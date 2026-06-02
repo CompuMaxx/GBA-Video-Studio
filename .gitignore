@@ -22,3 +22,4 @@ Listar Archivos x64.bat
 *.wav
 *.txt
 analyze_audio.py
+/GBA_Video_Encoder_old

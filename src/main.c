@@ -45,9 +45,6 @@ IWRAM_CODE void VBlankIntrHandler(void) {
     }
 
 #if AUDIO_FORMAT == 1
-    // Swap de DMA + decodificación del siguiente bloque, ambos en el ISR.
-    // Esto garantiza que el audio siempre se decodifica a tiempo,
-    // sin importar cuánto tarde el render de video en el loop principal.
     AdpcmDecoder_vblank();
     AdpcmDecoder_mixer();
 #endif
@@ -63,81 +60,65 @@ void RunVideoPlayer(void) {
     sForceAudioSync = TRUE;
 
 #if AUDIO_FORMAT == 1
-    // Para ADPCM, iniciamos el decoder en el offset del primer frame
     AdpcmDecoder_seek(frame_audio_offsets[0]);
     SoundResumeTimer();
 #endif
 
-    // Precargar codebook del primer frame (evita distorsión inicial)
-    if (!VideoDecoder_is_rgb555_codebook_preloaded()) {
-        VideoDecoder_preload_codebook(video_data + frame_offsets[0]);
-    }
-
     while (TRUE) {
-        VBlankIntrWait();
+        const u8 *frameData = video_data + frame_offsets[sFrame];
 
-        // ======================================================
-        // VÍDEO: solo cuando sShouldCopy está activo
-        // ======================================================
-        if (sShouldCopy) {
-            sShouldCopy = FALSE;
+        VideoRenderer_render_frame(frameData);
 
-            // Renderizar y copiar frame actual
-            const u8 *frameData = video_data + frame_offsets[sFrame];
-            VideoRenderer_render_frame(frameData);
-            DmaCopy32(3, VideoRenderer_get_buffer(), (void *)VRAM,
-                      DISPLAY_WIDTH * DISPLAY_HEIGHT * sizeof(u16));
+        while (!sShouldCopy && !sFreePlayMode) {
+            if (VideoDecoder_is_rgb555_codebook_preloaded()) {
+                VBlankIntrWait();
+                continue;
+            }
+            s32 next = VideoDecoder_get_next_i_frame();
+            if (next == -1) {
+                VideoDecoder_find_next_i_frame(video_data, sFrame + 1);
+                if (!sShouldCopy)
+                    VBlankIntrWait();
+                continue;
+            }
+            VideoDecoder_preload_codebook(video_data + frame_offsets[next]);
+        }
+        sShouldCopy = FALSE;
+
+        DmaCopy32(3, VideoRenderer_get_buffer(), (void *)VRAM,
+                  DISPLAY_WIDTH * DISPLAY_HEIGHT * sizeof(u16));
 
 #ifdef FRAME_AUDIO_OFFSET_COUNT
-            if (sDelayedFrame || sForceAudioSync) {
-                if (!sAudioMuted) {
+        if (sDelayedFrame || sForceAudioSync) {
+            if (!sAudioMuted) {
 #if AUDIO_FORMAT == 0
-                    SoundPlay(audio_data + frame_audio_offsets[sFrame]);
+                SoundPlay(audio_data + frame_audio_offsets[sFrame]);
 #elif AUDIO_FORMAT == 1
-                    // Para ADPCM, durante reproducción normal el decoder
-                    // ya está corriendo continuamente. Solo necesitamos
-                    // reanudar el timer si estaba pausado/muteado.
-                    if (sForceAudioSync) {
-                        SoundResumeTimer();
-                    }
-#endif
-                } else {
-                    SoundStop();
+                if (sForceAudioSync) {
+                    SoundResumeTimer();
                 }
-                sForceAudioSync = FALSE;
-                sDelayedFrame   = 0;
-            }
 #endif
-
-            sFrame++;
-            if (sFrame >= VIDEO_FRAME_COUNT) {
-                sFrame = 0;
+            } else {
                 SoundStop();
-#if AUDIO_FORMAT == 1
-                // Para ADPCM, seek al inicio del audio
-                AdpcmDecoder_seek(frame_audio_offsets[0]);
-                SoundResumeTimer();
+            }
+            sForceAudioSync = FALSE;
+            sDelayedFrame   = 0;
+        }
 #endif
-                VideoDecoder_reset_codebook();
-                VideoDecoder_preload_codebook(video_data + frame_offsets[0]);
-                sForceAudioSync = TRUE;
-            }
+
+        sFrame++;
+        if (sFrame >= VIDEO_FRAME_COUNT) {
+            sFrame = 0;
+            SoundStop();
+#if AUDIO_FORMAT == 1
+            AdpcmDecoder_seek(frame_audio_offsets[0]);
+            SoundResumeTimer();
+#endif
+            VideoDecoder_reset_codebook();
+            sForceAudioSync = TRUE;
         }
 
-        // Precarga de codebook (no bloqueante, se ejecuta en VBlanks sin actualización de vídeo)
-        if (!sShouldCopy && !sFreePlayMode) {
-            if (!VideoDecoder_is_rgb555_codebook_preloaded()) {
-                s32 next = VideoDecoder_get_next_i_frame();
-                if (next == -1) {
-                    VideoDecoder_find_next_i_frame(video_data, sFrame + 1);
-                } else {
-                    VideoDecoder_preload_codebook(
-                        video_data + frame_offsets[next]);
-                }
-            }
-        }
-
-        // Controles de teclado
+        // Controls
         REG_KEYINPUT;
         u16 keys    = ~REG_KEYINPUT & KEY_MASK_ALL;
         u16 pressed = keys & ~sPrevKeys;
@@ -191,7 +172,7 @@ void RunVideoPlayer(void) {
             AdpcmDecoder_seek(frame_audio_offsets[sFrame]);
             SoundResumeTimer();
 #endif
-            sForceAudioSync = FALSE;
+            sForceAudioSync = TRUE;
             sPrevKeys = keys; continue;
         }
         if (keys & KEY_LEFT) {
@@ -209,7 +190,7 @@ void RunVideoPlayer(void) {
             AdpcmDecoder_seek(frame_audio_offsets[sFrame]);
             SoundResumeTimer();
 #endif
-            sForceAudioSync = FALSE;
+            sForceAudioSync = TRUE;
         }
         sPrevKeys = keys;
     }
