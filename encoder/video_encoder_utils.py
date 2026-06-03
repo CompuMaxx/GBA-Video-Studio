@@ -3,7 +3,6 @@
 from typing import Optional
 import pathlib
 import struct
-import textwrap
 import subprocess
 import os
 from core_encoder import BYTES_PER_BLOCK
@@ -40,45 +39,153 @@ def nearest_gba_audio_rate(rate: int) -> int:
     return min(GBA_AUDIO_RATES, key=lambda x: abs(x - rate))
 
 
+def _compute_lookup_table_bins() -> dict:
+    """
+    Compute the four lookup table binary payloads (mirrors VideoDecoder_init logic).
+    Returns a dict: {filename_stem: bytes}  — written to video/*.bin by the encoder.
+
+    clip_lookup_table   : 2048 x u8   — YUV->RGB5 clip+shift, center at index 1024
+    big_block_offsets   : 2400 x u16  — pixel offset per 4x4 big block (240x160 @ bw=2 bh=2)
+    zone_block_offsets  :  240 x u16  — pixel offset per zone big-block
+    zone_motion_offsets :  240 x u16  — pixel offset per 8x8 motion block
+    """
+    W, H, bw, bh, DW, ms, bpr = 240, 160, 2, 2, 240, 8, 30
+
+    # clip table
+    ct = bytearray()
+    for i in range(-1024, 1024):
+        v = 0 if i <= 0 else (255 if i >= 255 else i)
+        ct.append((v >> 3) & 0xFF)
+
+    # big block offsets
+    bbo = bytearray()
+    bpr_v = W // (bw * 2)
+    bpc_v = H // (bh * 2)
+    for idx in range(bpr_v * bpc_v):
+        bx = idx % bpr_v;  by = idx // bpr_v
+        bbo += struct.pack("<H", by * bh * 2 * DW + bx * bw * 2)
+
+    # zone block offsets
+    zbo = bytearray()
+    zbw = W // (bw * 2)
+    for idx in range(W):
+        bx = idx % zbw;  by = idx // zbw
+        zbo += struct.pack("<H", by * bh * 2 * DW + bx * bw * 2)
+
+    # zone motion offsets
+    zmo = bytearray()
+    for idx in range(DW):
+        row = idx // bpr;  col = idx % bpr
+        zmo += struct.pack("<H", row * ms * DW + col * ms)
+
+    return {
+        "clip_lookup_table":   bytes(ct),
+        "big_block_offsets":   bytes(bbo),
+        "zone_block_offsets":  bytes(zbo),
+        "zone_motion_offsets": bytes(zmo),
+    }
+
+
+def write_lookup_table_bins(video_dir: pathlib.Path) -> dict:
+    """
+    Write the four lookup table .bin files into video_dir.
+    Returns the same dict as _compute_lookup_table_bins() for reuse.
+    Called by write_header so both operations happen together.
+    """
+    bins = _compute_lookup_table_bins()
+    video_dir.mkdir(parents=True, exist_ok=True)
+    for stem, data in bins.items():
+        (video_dir / f"{stem}.bin").write_bytes(data)
+    return bins
+
+
 def write_header(path_h: pathlib.Path, frame_cnt: int, total_bytes: int,
                  codebook_size: int, output_fps: float):
-    """Generate C header file for video data."""
+    """
+    Write include/video/video_data.h and the four lookup-table .bin files.
+
+    The .bin files go into the sibling video/ directory next to the encoder
+    output (same folder that Makefile's DATA := video scans with bin2o).
+    The header contains only #define constants and extern declarations —
+    no C arrays — keeping it clean and human-readable.
+    """
     guard = "VIDEO_DATA_H"
     DECODER_BYTES_PER_BLOCK = 6  # YUV420: 4Y + 1Cb + 1Cr
 
-    with path_h.open("w", encoding="utf-8") as f:
-        f.write(textwrap.dedent(f"""\
-            #ifndef {guard}
-            #define {guard}
+    # Write the four .bin files alongside the video data
+    video_dir = path_h.parent.parent.parent / "video"  # include/video/ -> project root -> video/
+    bins = write_lookup_table_bins(video_dir)
 
-            #define VIDEO_FRAME_COUNT   {frame_cnt}
-            #define VIDEO_WIDTH         {240}
-            #define VIDEO_HEIGHT        {160}
-            #define VIDEO_TOTAL_BYTES   {total_bytes}
-            #define VIDEO_FPS           {int(round(output_fps * 10000))}
-            #define UNIFIED_CODEBOOK_SIZE {codebook_size}
-            #define EFFECTIVE_UNIFIED_CODEBOOK_SIZE {254}
+    n_big  = len(bins["big_block_offsets"])  // 2
+    n_zone = len(bins["zone_block_offsets"]) // 2
+    n_zmo  = len(bins["zone_motion_offsets"]) // 2
 
-            // Frame type definitions
-            #define FRAME_TYPE_I        0x00
-            #define FRAME_TYPE_P        0x01
+    lines = []
+    lines.append(f"#ifndef {guard}")
+    lines.append(f"#define {guard}")
+    lines.append("")
+    lines.append('#include "gba/gba.h"')
+    lines.append("")
+    lines.append(f"#define VIDEO_FRAME_COUNT              {frame_cnt}")
+    lines.append( "#define VIDEO_WIDTH                    240")
+    lines.append( "#define VIDEO_HEIGHT                   160")
+    lines.append(f"#define VIDEO_TOTAL_BYTES              {total_bytes}")
+    lines.append(f"#define VIDEO_FPS                      {int(round(output_fps * 10000))}")
+    lines.append(f"#define UNIFIED_CODEBOOK_SIZE          {codebook_size}")
+    lines.append( "#define EFFECTIVE_UNIFIED_CODEBOOK_SIZE 254")
+    lines.append("")
+    lines.append("// Frame type definitions")
+    lines.append("#define FRAME_TYPE_I        0x00")
+    lines.append("#define FRAME_TYPE_P        0x01")
+    lines.append("")
+    lines.append("// Special markers")
+    lines.append("#define COLOR_BLOCK_MARKER  0xFF")
+    lines.append("")
+    lines.append("// Block parameters")
+    lines.append("#define BLOCK_WIDTH         2")
+    lines.append("#define BLOCK_HEIGHT        2")
+    lines.append(f"#define BYTES_PER_BLOCK     {DECODER_BYTES_PER_BLOCK}")
+    lines.append("")
+    lines.append("// " + "-"*75)
+    lines.append("// Precomputed lookup tables — ROM-resident binary data (video/*.bin).")
+    lines.append("// Generated by the encoder, converted to .o by the Makefile bin2o rule.")
+    lines.append("// Symbol names follow devkitARM bin2o convention: <filename>_bin[].")
+    lines.append("//")
+    lines.append(f"//   clip_lookup_table_bin  [2048 B] : YUV->RGB5 clip+shift  (u8,  center=index 1024)")
+    lines.append(f"//   big_block_offsets_bin  [{len(bins['big_block_offsets']):4d} B] : pixel offset per 4x4 big block   ({n_big} x u16 LE)")
+    lines.append(f"//   zone_block_offsets_bin [ {len(bins['zone_block_offsets']):3d} B] : pixel offset per zone big-block   ({n_zone} x u16 LE)")
+    lines.append(f"//   zone_motion_offsets_bin[ {len(bins['zone_motion_offsets']):3d} B] : pixel offset per 8x8 motion block ({n_zmo} x u16 LE)")
+    lines.append("// " + "-"*75)
+    lines.append("")
+    lines.append("// Raw byte symbols provided by bin2o")
+    lines.append("extern const unsigned char clip_lookup_table_bin[];")
+    lines.append("extern const unsigned char big_block_offsets_bin[];")
+    lines.append("extern const unsigned char zone_block_offsets_bin[];")
+    lines.append("extern const unsigned char zone_motion_offsets_bin[];")
+    lines.append("")
+    lines.append("// Typed pointer macros — cast from the raw bin2o byte symbol")
+    lines.append("#define gClipLookupTable        ((const u8  *)clip_lookup_table_bin)")
+    lines.append("#define gBigBlockOffsets        ((const u16 *)big_block_offsets_bin)")
+    lines.append("#define gZoneBlockOffsets       ((const u16 *)zone_block_offsets_bin)")
+    lines.append("#define gZoneMotionBlockOffsets ((const u16 *)zone_motion_offsets_bin)")
+    lines.append("")
+    lines.append("// Array size constants (number of elements, not bytes)")
+    lines.append( "#define CLIP_LOOKUP_TABLE_SIZE       2048")
+    lines.append(f"#define BIG_BLOCK_OFFSETS_COUNT      {n_big}")
+    lines.append(f"#define ZONE_BLOCK_OFFSETS_COUNT     {n_zone}")
+    lines.append(f"#define ZONE_MOTION_OFFSETS_COUNT    {n_zmo}")
+    lines.append("")
+    lines.append("// Video data and frame offset tables (also bin2o)")
+    lines.append("extern const unsigned char video_data_bin[VIDEO_TOTAL_BYTES];")
+    lines.append("extern const unsigned char frame_offsets_bin[VIDEO_FRAME_COUNT * 4];")
+    lines.append("")
+    lines.append("#define video_data    video_data_bin")
+    lines.append("#define frame_offsets ((const unsigned int *)frame_offsets_bin)")
+    lines.append("")
+    lines.append(f"#endif // {guard}")
+    lines.append("")
 
-            // Special markers
-            #define COLOR_BLOCK_MARKER  0xFF
-
-            // Block parameters
-            #define BLOCK_WIDTH         2
-            #define BLOCK_HEIGHT        2
-            #define BYTES_PER_BLOCK     {DECODER_BYTES_PER_BLOCK}
-
-            extern const unsigned char video_data_bin[VIDEO_TOTAL_BYTES];
-            extern const unsigned char frame_offsets_bin[VIDEO_FRAME_COUNT * 4];
-
-            #define video_data video_data_bin
-            #define frame_offsets ((const unsigned int *)frame_offsets_bin)
-
-            #endif // {guard}
-            """))
+    path_h.write_text("\n".join(lines), encoding="utf-8")
 
 
 def _write_binary(path: pathlib.Path, data: bytes):

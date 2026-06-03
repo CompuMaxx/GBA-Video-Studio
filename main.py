@@ -116,9 +116,9 @@ def build_gba():
             print(result.stdout)
             if result.stderr:
                 print("Build warnings:", result.stderr)
-            gba_files = list(Path(__file__).parent.glob("*.gba"))
-            if gba_files:
-                print(f"✓ GBA ROM created: {gba_files[0].name}")
+            gba_path = Path(__file__).parent / "GBA_Video.gba"
+            if gba_path.exists():
+                print(f"✓ GBA ROM created: {gba_path.name}")
                 return True
             print("❌ No .gba file generated.")
             return False
@@ -133,9 +133,9 @@ def build_gba():
             print(result.stdout)
         if result.stderr:
             print(result.stderr)
-        gba_files = list(Path(__file__).parent.glob("*.gba"))
-        if gba_files:
-            print(f"✓ GBA ROM created: {gba_files[0].name}")
+        gba_path = Path(__file__).parent / "GBA_Video.gba"
+        if gba_path.exists():
+            print(f"✓ GBA ROM created: {gba_path.name}")
             return True
         print("❌ No .gba file generated.")
         return False
@@ -222,32 +222,6 @@ def encode_video(input_path, output_base="video/video_data", **kwargs):
         return False
     except Exception as e:
         print(f"❌ Encoder error: {e}")
-        return False
-
-def build_gba():
-    """Run make to build the GBA ROM."""
-    print("Building GBA ROM with 'make'...")
-    try:
-        result = subprocess.run(["make"], check=True, text=True, capture_output=True)
-        print(result.stdout)
-        if result.stderr:
-            print("Build warnings:", result.stderr)
-        
-        # Check if .gba file was created
-        gba_files = list(Path(".").glob("*.gba"))
-        if gba_files:
-            print(f"✓ GBA ROM created: {gba_files[0].name}")
-            return True
-        else:
-            print("❌ No .gba file generated.")
-            return False
-    except subprocess.CalledProcessError as e:
-        print(f"❌ Build failed:")
-        print(e.stdout)
-        print(e.stderr)
-        return False
-    except FileNotFoundError:
-        print("❌ 'make' command not found. Ensure devkitPro is installed.")
         return False
 
 def main():

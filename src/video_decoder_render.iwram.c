@@ -1,7 +1,4 @@
-// video_decoder.iwram.c
-// Hot-path decode functions — entire file placed in IWRAM by devkitARM
-// via the *.iwram.c filename convention (*iwram.*(.text*) in gba_cart.ld).
-
+// video_decoder_render.iwram.c
 #include "gba/gba.h"
 #include "gba_video.h"
 #include "video_decoder.h"
@@ -10,23 +7,24 @@
 // ---------------------------------------------------------------------------
 // Extern state from video_decoder.c
 // ---------------------------------------------------------------------------
-extern u8           gClipLookupTableRaw[2048];
-extern u16          gBigBlockOffsets[240/4 * 160/4];
-extern u16          gZoneBlockOffsets[240];
-extern u16          gZoneMotionBlockOffsets[240];
-
 extern bool8        sCodebookLoaded;
 extern bool8        sRgb555Loaded;
 extern s32          sRgb555Idx;
 extern Rgb555Block  sRgb555Buf[2][UNIFIED_CODEBOOK_SIZE];
 extern Rgb555Block *sRgb555Codebook;
 
-// Declared in video_decoder.c, called from here via long_call (cross-section)
-extern void VideoDecoder_load_codebook_and_convert(const u8 *src);
-extern void VideoDecoder_reset_codebook(void);
+// Declared in video_decoder.c — called via long_call (IWRAM→ROM cross-section)
+extern void VideoDecoder_load_codebook_and_convert(const u8 *src)
+    __attribute__((long_call));
+extern void VideoDecoder_reset_codebook(void)
+    __attribute__((long_call));
+
+// ROM lookup tables — declared in video_decoder.h
+// gBigBlockOffsets, gZoneBlockOffsets, gZoneMotionBlockOffsets : const u16[]
+// gClipLookupTable                                             : const u8[]
 
 // ---------------------------------------------------------------------------
-// Inline 2x2 block renderer — inlined at every call site in IWRAM
+// Inline 2x2 block renderer
 // ---------------------------------------------------------------------------
 static inline void RenderBlock(const Rgb555Block *cb, u16 *dst) {
     *(u32 *)(&dst[0])             = cb->row[0].u32_val;
@@ -259,7 +257,7 @@ static void DecodePFrame(const u8 *src, u16 *dst) {
 }
 
 // ---------------------------------------------------------------------------
-// Public decode entry point (in IWRAM)
+// Public decode entry point
 // ---------------------------------------------------------------------------
 void VideoDecoder_decode_frame(const u8 *frameData, u16 *dst) {
     u8 type = *frameData++;

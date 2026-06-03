@@ -39,7 +39,7 @@ typedef struct {
     };
 } __attribute__((packed)) Rgb555Block;
 
-// Public API — all decoder state is in video_decoder.c static globals
+// Public API — all decoder state is in video_decoder.c globals
 
 void  VideoDecoder_init(void);
 void  VideoDecoder_reset_codebook(void);
@@ -57,14 +57,5 @@ s32   VideoDecoder_get_next_i_frame(void);
 static inline bool8 VideoDecoder_is_i_frame(const u8 *frameData) {
     return (*frameData) == FRAME_TYPE_I;
 }
-
-// Lookup table and offset tables (used internally, exposed for potential external use)
-extern u8  gClipLookupTableRaw[2048];
-extern u8 *gClipLookupTable;
-
-// These offset tables are in ROM (read-only, accessed via cache)
-extern u16 gBigBlockOffsets[240/4 * 160/4];
-extern u16 gZoneBlockOffsets[240];
-extern u16 gZoneMotionBlockOffsets[240];
 
 #endif // GUARD_VIDEO_DECODER_H
