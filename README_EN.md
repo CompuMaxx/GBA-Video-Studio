@@ -8,7 +8,7 @@ A video player for the Game Boy Advance. Converts any video file into a `.gba` R
 encode input.mp4
 ```
 
-That's it. Defaults are tuned for best quality/size balance on real hardware.
+Defaults: 9.9546 fps, PCM audio at 18157 Hz, full video duration.
 
 ---
 
@@ -24,7 +24,7 @@ input.mp4
     ▼ Frame extraction
     │  • YUV444 color space
     │  • Optional Floyd-Steinberg dithering
-    │  • Saved to disk (memmap) — no RAM accumulation
+    │  • Saved to disk memmap — no RAM accumulation
     │
     ▼ GOP processing (parallel)
     │  • Group frames into GOPs (I-frame + P-frames)
@@ -34,18 +34,14 @@ input.mp4
     ▼ Frame encoding (parallel)
     │  • I-frames: full frame + codebook
     │  • P-frames: only changed blocks + motion vectors
-    │  • Frequency-coded indices (4/6/8-bit)
     │
     ▼ Audio extraction
-    │  • PCM mono at GBA-native sample rate
-    │
-    ▼ C code generation
-    │  • source/video_data.c / .h
-    │  • source/audio_data.c / .h
+    │  • PCM: mono signed 8-bit at chosen sample rate
+    │  • ADPCM: IMA ADPCM 4-bit, snapped to nearest GBA nice rate
     │
     ▼ make (devkitPro)
     │
-    ▼ gba_video.gba
+    ▼ GBA_Video.gba
 ```
 
 ---
@@ -54,94 +50,70 @@ input.mp4
 
 ### `--fps` — Target frame rate
 
-**Default:** snapped to nearest GBA-native FPS from source video
+**Default:** `9.9546`
 
-GBA-native FPS values are exact divisors of the 59.7275 Hz VBlank rate. Using non-native values causes frame timing drift and audio desync.
+GBA-native FPS values are exact divisors of the 59.7275 Hz VBlank rate.
+Any value passed is automatically snapped to the nearest native value.
 
-| Divisor | FPS | Use case |
-|---------|-----|----------|
-| 5 | **11.9455** | Lowest size, smooth on slow content |
-| 4 | 14.9319 | Good balance for most videos |
-| 3 | 19.9092 | Smooth motion, moderate size |
-| 2 | 29.8638 | High motion content |
-| 1 | 59.7275 | Maximum smoothness (very large files) |
+| FPS | Use case |
+|-----|----------|
+| 5.9727 | Lowest size |
+| 6.6364 | Very compact |
+| 7.4659 | Compact |
+| 8.5325 | Moderate |
+| **9.9546** | Default — good balance |
+| 11.9455 | Smooth motion |
+| 14.9319 | High motion (max for ADPCM) |
+| 19.9092 | Maximum smoothness — **PCM only** |
 
-**Effect on output:**
-- Higher FPS → smoother motion, larger file, more CPU load on GBA decoder
-- Lower FPS → smaller file, possible motion blur on fast scenes
-- Any value you pass is automatically snapped to the nearest GBA-native value
-
-**Examples:**
-```cmd
-encode input.mp4 --fps 11.9455   :: ~12 fps, smallest file
-encode input.mp4 --fps 19.9092   :: ~20 fps, good balance
-encode input.mp4 --fps 29.86     :: ~30 fps, smooth
-```
+> **Note:** 19.9092 FPS is only supported with PCM audio.
+> ADPCM audio sync is only guaranteed up to **14.9319 FPS**.
 
 ---
 
 ### `--audio-sample-rate` — Audio quality
 
-**Default:** `11025` Hz
+**Default:** `18157`
 
-GBA supports three native audio rates. Any value is snapped to the nearest one.
+Range: 6500–44100 Hz (integer, step 1 Hz).
 
-| Rate | Quality | Size per second |
-|------|---------|-----------------|
-| **11025 Hz** | AM radio quality | 11 KB/s |
-| 22050 Hz | FM radio quality | 22 KB/s |
-| 44100 Hz | CD quality | 44 KB/s |
+For **PCM**, any value in the range is used as-is.
 
-**Effect on output:**
-- Higher rate → clearer audio, especially for music and speech
-- Lower rate → smaller file, acceptable for voice-only content
-- At 11025 Hz, a 7-minute video adds ~4.6 MB of audio
-- At 44100 Hz, the same video adds ~18.5 MB of audio
+For **ADPCM**, the value is automatically snapped to the nearest GBA nice rate
+(the only rates where the timer reload divides exactly into one video frame,
+guaranteeing zero accumulated audio/video drift):
 
-**Examples:**
-```cmd
-encode input.mp4 --audio-sample-rate 11025   :: default, smallest
-encode input.mp4 --audio-sample-rate 22050   :: better quality
-encode input.mp4 --audio-sample-rate 44100   :: CD quality (large files)
-```
-
----
-
-### `--i-frame-interval` — Keyframe interval
-
-**Default:** `60` frames
-
-An I-frame (keyframe) stores the complete frame. P-frames only store what changed since the last frame. A group of one I-frame plus its following P-frames is called a GOP (Group of Pictures).
-
-**Effect on output:**
-- **Smaller interval (e.g. 30):** More I-frames → larger file, but faster seek and better recovery from decoder errors. Better for high-motion content where many blocks change each frame.
-- **Larger interval (e.g. 120):** Fewer I-frames → smaller file, but slower seek. Better for static or slow-moving content.
-- Each I-frame includes a full codebook (~1.5 KB) plus all pixel data, so frequent I-frames add significant overhead.
-
-**Examples:**
-```cmd
-encode input.mp4 --i-frame-interval 30    :: more keyframes, larger file
-encode input.mp4 --i-frame-interval 60    :: default
-encode input.mp4 --i-frame-interval 120   :: fewer keyframes, smaller file
-```
+| Nice rate (Hz) | Approx. |
+|----------------|---------|
+| 6689 | ~7 kHz |
+| 9078 | ~9 kHz |
+| 10512 | ~10.5 kHz |
+| 11468 | ~11.5 kHz |
+| 13379 | ~13.4 kHz |
+| **18157** | ~18 kHz — default |
+| 20068 | ~20 kHz |
+| 21024 | ~21 kHz |
+| 27236 | ~27 kHz |
+| 31536 | ~31.5 kHz |
+| 36314 | ~36 kHz |
+| 42048 | ~42 kHz |
 
 ---
 
-### `--dither` / `--no-dither` — Dithering
+### `--audio-format` — Audio codec
 
-**Default:** dithering **on**
+**Default:** `pcm`
 
-The GBA displays RGB555 (32,768 colors). Dithering uses Floyd-Steinberg error diffusion to simulate more colors by spreading quantization error to neighboring pixels. This reduces visible color banding on gradients (sky, skin tones, shadows).
+| Format | Description | Size/s | Notes |
+|--------|-------------|--------|-------|
+| `pcm` | 8-bit signed PCM | ~18 KB/s at 18157 Hz | Direct DMA, any FPS |
+| `adpcm` | IMA ADPCM 4-bit | ~9 KB/s at 18157 Hz | ~50% smaller, max 14.9319 FPS |
 
-**Effect on output:**
-- With dithering: smoother gradients, slight film-grain texture, slightly slower encoding
-- Without dithering: faster encoding, visible color banding on smooth gradients
-
-**Examples:**
-```cmd
-encode input.mp4              :: dithering on (default)
-encode input.mp4 --no-dither  :: faster encoding, lower quality
-```
+ADPCM limitations:
+- **Seeking (LEFT/RIGHT) is disabled** — the IMA predictor state is cumulative
+  and cannot be rewound without corrupting audio.
+- The sample rate is snapped to the nearest nice rate at encode time.
+- Encoded with the GBA Timer 1 ISR; playback is independent of VBlank.
 
 ---
 
@@ -149,72 +121,80 @@ encode input.mp4 --no-dither  :: faster encoding, lower quality
 
 **Default:** full video
 
-Controls how much of the source video to encode.
-
-- `--duration full` or omit `--duration`: encode the entire video
-- `--duration N`: encode only the first N seconds
-
-**Examples:**
 ```cmd
-encode input.mp4               :: full video
-encode input.mp4 --duration 60  :: first 60 seconds only
+encode input.mp4 --duration 60    :: first 60 seconds
+encode input.mp4 --duration full  :: entire video (default)
 ```
 
 ---
 
-### `--max-workers` — Parallel workers
+### `--i-frame-interval` — Keyframe interval
+
+**Default:** `60`
+
+Controls the GOP size. Each I-frame includes a full codebook (~1.5 KB) plus all pixel data.
+
+- Smaller interval (e.g. 30): faster seek, larger file, better for high-motion content
+- Larger interval (e.g. 120): smaller file, suitable for static content
+
+---
+
+### `--dither` / `--no-dither`
+
+**Default:** dithering **on**
+
+Floyd-Steinberg error diffusion reduces color banding on gradients.
+Pass `--no-dither` for faster encoding at slightly lower quality.
+
+---
+
+### `--max-workers`
 
 **Default:** all CPU cores
 
-Controls how many parallel processes are used for GOP codebook generation and frame encoding.
-
-**Effect on output:**
-- More workers → faster encoding, higher peak RAM usage
-- Fewer workers → slower encoding, lower RAM usage
-- Each worker holds ~1 GOP worth of frames in RAM (~60 frames × 1.1 MB = ~66 MB)
-
-**Examples:**
 ```cmd
-encode input.mp4 --max-workers 2   :: slower but less RAM
-encode input.mp4 --max-workers 4   :: default on 4-core CPU
+encode input.mp4 --max-workers 2   :: lower RAM usage, slower
 ```
 
 ---
 
-### `--no-audio` — Skip audio
+### `--no-audio`
 
-Encode video only, no audio track.
-
-```cmd
-encode input.mp4 --no-audio
-```
+Skip audio extraction entirely.
 
 ---
 
-### `--skip-build` — Skip ROM compilation
+## Controls (on GBA)
 
-Run the encoder but don't compile the `.gba` file. Useful for testing encoder output before building.
+| Button | Action | PCM | ADPCM |
+|--------|--------|-----|-------|
+| START or A | Pause / Resume | ✓ | ✗ |
+| B | Mute / Unmute | ✓ | ✗ |
+| SELECT | Toggle free-play mode | ✓ | ✗ |
+| RIGHT | Fast forward 3 seconds | ✓ | ✗ |
+| LEFT | Rewind 3 seconds | ✓ | ✗ |
 
-```cmd
-encode input.mp4 --skip-build
-```
+**All controls are disabled for ADPCM.** The IMA ADPCM predictor accumulates
+state continuously from the start of the stream. Any interruption — pause,
+mute, seek — requires restarting or repositioning the timer and predictor,
+which corrupts audio. The video plays through from start to end without interaction.
 
 ---
 
 ## File Size Reference
 
-Approximate output sizes at default settings (11.9455 fps, 11025 Hz audio):
+Approximate sizes at default settings (9.9546 fps, PCM 18157 Hz):
 
-| Duration | Video only | With audio |
-|----------|-----------|------------|
-| 1 minute | ~1.4–3.3 MB | ~2.1–4.0 MB |
-| 7 minutes | ~10–23 MB | ~14–27 MB |
-| 30 minutes | ~42–99 MB | ~58–115 MB |
+| Duration | Video only | With PCM audio | With ADPCM audio |
+|----------|-----------|----------------|------------------|
+| 1 min | ~1.2–2.8 MB | ~2.3–3.9 MB | ~1.7–3.3 MB |
+| 10 min | ~12–28 MB | ~22–38 MB | ~17–33 MB |
+| 30 min | ~36–85 MB | ~67–116 MB | ~52–101 MB |
 
 A standard 32 MB flash cartridge holds approximately:
-- ~7 min at 19.9 fps + 22050 Hz audio
-- ~15 min at 11.9 fps + 11025 Hz audio
-- ~25 min at 11.9 fps, no audio
+- ~14 min at 9.9546 fps + PCM 18157 Hz
+- ~18 min at 9.9546 fps + ADPCM 18157 Hz
+- ~25 min at 9.9546 fps, no audio
 
 ---
 
@@ -226,22 +206,8 @@ A standard 32 MB flash cartridge holds approximately:
 | Color depth | RGB555 (32,768 colors) |
 | VBlank rate | 59.7275 Hz |
 | CPU | ARM7TDMI @ 16.78 MHz |
-| EWRAM | 256 KB (frame buffer) |
+| EWRAM | 256 KB |
 | ROM max | 32 MB (standard cartridge) |
-
-The encoder automatically handles all of these constraints. The letterboxing ensures your video fits the 240×160 screen without distortion.
-
----
-
-## Controls (on GBA)
-
-| Button | Action |
-|--------|--------|
-| START or A | Pause / Resume |
-| RIGHT | Fast forward 3 seconds |
-| LEFT | Rewind 3 seconds |
-| SELECT | Toggle free-play mode |
-| B | Mute / Unmute audio |
 
 ---
 
@@ -252,142 +218,68 @@ The encoder automatically handles all of these constraints. The letterboxing ens
 pip install -r requirements.txt
 ```
 
-### ffmpeg (required for audio and pre-transcoding)
-- Windows: download from [ffmpeg.org](https://ffmpeg.org/download.html) and add to PATH
-- Or: `winget install ffmpeg`
+### ffmpeg
+- Windows: `winget install ffmpeg` or download from [ffmpeg.org](https://ffmpeg.org/download.html)
 
-### devkitPro (required to compile the ROM)
-Follow the guide at [devkitpro.org](https://devkitpro.org/wiki/Getting_Started).
-Install the `gba-dev` group which includes `libgba`.
-
----
-
-## Compiling the ULC Audio Tools
-
-The ULC codec (`ulc-codec/`) provides `ulcencodetool` and `ulcdecodetool` for compressing and decompressing audio. These are PC tools used by the encoder pipeline — they are **not** needed to run the GBA ROM.
-
-### Prerequisites
-
-- GCC (via MSYS2 — the same MSYS2 that ships with devkitPro)
-- `make`
-
-> **Important:** Use the **MSYS2** shell, not MINGW64. The MINGW64 shell lacks the system headers (`math.h`, etc.) needed to compile libfourier.
-
-### Steps
-
-**1. Open the correct shell**
-
-```cmd
-C:\devkitPro\msys2\msys2_shell.cmd -msys2
-```
-
-Or from PowerShell:
-```powershell
-C:\devkitPro\msys2\msys2_shell.cmd -defterm -no-start -msys2
-```
-
-**2. Install gcc and make (first time only)**
-
-```bash
-pacman -S --noconfirm gcc make
-```
-
-**3. Initialize the libfourier submodule (first time only)**
-
-```bash
-cd /d/GitHub/GBA_Video_Encoder/ulc-codec
-git submodule update --init --recursive
-```
-
-If the submodule is empty (no internet or git issues), clone it manually:
-
-```bash
-git clone https://github.com/Aikku93/libfourier libfourier
-```
-
-**4. Compile**
-
-```bash
-cd /d/GitHub/GBA_Video_Encoder/ulc-codec
-make all
-```
-
-This builds both tools into `ulc-codec/release/`:
-- `ulcencodetool.exe` — compress WAV → `.ulc`
-- `ulcdecodetool.exe` — decompress `.ulc` → WAV
-
-To build only the encoder:
-```bash
-make encodetool
-```
-
-### Usage
-
-```bash
-# Compress a WAV file to ULC at 32 kbps, block size 512
-ulcencodetool input.wav output.ulc 32 -blocksize:512
-
-# Decompress a ULC file back to WAV
-ulcdecodetool output.ulc decoded.wav
-
-# VBR mode (quality 64 ≈ ~70 kbps)
-ulcencodetool input.wav output.ulc -64
-
-# ABR mode (average 48 kbps)
-ulcencodetool input.wav output.ulc 48,0.5
-```
-
-The encoder pipeline calls `ulcencodetool` automatically when `--audio-format ulc` is used. The compiled binary is searched in `ulc-codec/release/` first, then in PATH.
+### devkitPro
+Follow [devkitpro.org/wiki/Getting_Started](https://devkitpro.org/wiki/Getting_Started).
+Install the `gba-dev` group.
 
 ---
 
-## Commands
+## Regenerating headers without re-encoding
+
+If `video_data.h` or the lookup `.bin` files are accidentally deleted:
 
 ```cmd
-:: Full pipeline (encode + compile)
+python encoder/video_encoder_utils.py
+```
+
+This reads the existing `video_data.h` constants and regenerates the header
+and the four lookup table `.bin` files. No heavy dependencies required.
+
+---
+
+## Common Commands
+
+```cmd
+:: Default encode (9.9546 fps, PCM 18157 Hz)
 encode input.mp4
 
-:: Encode only, skip compilation
-encode input.mp4 --skip-build
+:: ADPCM audio — ~50% smaller, no seeking
+encode input.mp4 --audio-format adpcm
 
-:: Compile only (uses existing source/ files)
-build
-
-:: Test with 60 seconds at higher quality
-encode input.mp4 --duration 60 --fps 19.9092 --audio-sample-rate 22050
+:: Higher quality video
+encode input.mp4 --fps 14.9319 --audio-sample-rate 21024
 
 :: Smallest possible file
-encode input.mp4 --fps 11.9455 --audio-sample-rate 11025
+encode input.mp4 --fps 5.9727 --audio-format adpcm --audio-sample-rate 6689
 
-:: Best quality (large file)
-encode input.mp4 --fps 19.9092 --audio-sample-rate 22050
+:: PCM-only at maximum FPS
+encode input.mp4 --fps 19.9092 --audio-format pcm --audio-sample-rate 21024
 
-:: Experimental lower-FPS tests for smoothness
-encode input.mp4 --fps 9.9546
-encode input.mp4 --fps 8.5325
+:: First 60 seconds for testing
+encode input.mp4 --duration 60
+
+:: No audio
+encode input.mp4 --no-audio
 ```
 
 ---
 
 ## Troubleshooting
 
-### Video plays too fast or too slow
-The FPS is automatically snapped to a GBA-native value. If playback speed is wrong, check that `VIDEO_FPS` in `source/video_data.h` matches the expected value (e.g. `119455` for 11.9455 fps).
+**Video plays too fast/slow:** Check `VIDEO_FPS` in `include/video/video_data.h`.
 
-### Audio out of sync
-Use a GBA-native audio rate. If you passed `--audio-sample-rate 16000`, it was snapped to 11025 Hz. The `SAMPLE_RATE` define in `source/audio_data.h` shows the actual rate used.
+**Audio out of sync with ADPCM:** Ensure FPS ≤ 14.9319. Re-encode with a compatible rate.
 
-### Out of memory during encoding
-Reduce workers: `encode input.mp4 --max-workers 2`
+**Audio out of sync with PCM:** Use a GBA-native audio rate. The actual rate used is shown during encoding.
 
-### ROM too large for cartridge
-- Reduce FPS: `--fps 11.9455`
-- Reduce audio rate: `--audio-sample-rate 11025`
-- Remove audio: `--no-audio`
-- Encode shorter clip: `--duration 300`
+**Out of memory:** `encode input.mp4 --max-workers 2`
 
-### Build fails
-Run `build.bat` manually and check the error output. Ensure `DEVKITPRO` and `DEVKITARM` environment variables point to your devkitPro installation.
+**ROM too large:** Lower FPS, switch to ADPCM, reduce sample rate, or use `--duration`.
+
+**Build fails:** Check `DEVKITPRO` and `DEVKITARM` environment variables.
 
 ---
 

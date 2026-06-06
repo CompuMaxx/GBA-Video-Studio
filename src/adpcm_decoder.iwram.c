@@ -1,7 +1,24 @@
-// adpcm_decoder.iwram.c
-// Funciones críticas del decoder ADPCM colocadas en IWRAM.
-// Se ejecutan desde el ISR del VBlank, por lo que deben estar en IWRAM
-// para evitar latencia de acceso a ROM y garantizar timing correcto.
+// adpcm_decoder.iwram.c — critical ADPCM decoder functions in IWRAM.
+// Runs from Timer 1 ISR; IWRAM placement avoids ROM wait-state latency.
+//
+// Double-buffer scheme driven by Timer 1 (no VBlank dependency):
+//
+//   gMixBuf[0][HALF_BUF]   gMixBuf[1][HALF_BUF]
+//   ┌──────────────────┐   ┌──────────────────┐
+//   │  buffer 0        │   │  buffer 1        │
+//   └──────────────────┘   └──────────────────┘
+//         ▲                       ▲
+//         └── DMA1 plays from gMixBuf[gPlayBuf]
+//
+//   Timer 0: overflows every (16777216/SAMPLE_RATE) cycles → DMA1 FIFO trigger
+//   Timer 1: CASCADE from Timer 0, counts HALF_BUF overflows → IRQ
+//
+//   On each Timer 1 IRQ:
+//     1. Swap: DMA1 switches to the freshly decoded buffer (gPlayBuf ^= 1)
+//     2. Decode: fill the just-finished buffer with new samples
+//
+//   Explicit DMA re-arm is required because DMA_START_SPECIAL reloads the
+//   source pointer to its original value every 16 bytes — no large-buffer wrap.
 
 #include "gba/gba.h"
 #include "audio_data.h"
@@ -9,7 +26,7 @@
 
 #if AUDIO_FORMAT == 1
 
-// Tablas en IWRAM para acceso de ciclo único desde el decoder
+// Tables in IWRAM for single-cycle access from the decoder.
 static const signed char sIma9StepIndices[16] = {
     -1, -1, -1, -1, 2, 4, 7, 12,
     -1, -1, -1, -1, 2, 4, 7, 12
@@ -27,10 +44,9 @@ static const unsigned short sImaStepTable[89] = {
     15289,16818,18500,20350,22385,24623,27086,29794,32767
 };
 
-// Estado del decodificador — extern desde adpcm_decoder.c
+// Step index lookup table and predictor state — defined in adpcm_decoder.c
 extern int sLastSample;
 extern int sLastIndex;
-extern u32 gSkipNextVblankSwap;
 
 static inline int Ima9Rescale(int step, unsigned int code) {
     int diff = step >> 3;
@@ -42,9 +58,10 @@ static inline int Ima9Rescale(int step, unsigned int code) {
     return diff;
 }
 
-// Decodifica MIXBUF_SIZE samples ADPCM en dst.
-// Llamada desde el ISR — debe completarse en menos de un VBlank (~280K ciclos).
-// Con MIXBUF_SIZE=304 y ~100 ciclos/sample → ~30K ciclos. Holgado.
+// Decode HALF_BUF ADPCM samples into dst.
+// Called from Timer 1 ISR and from seek() for pre-fill.
+// HALF_BUF = ADPCM_SAMPLES_PER_FRAME (exact nice rate from encoder).
+// At ~100 cycles/sample, margin is wide even at the lowest nice rate (112 spf).
 void AdpcmDecoder_decodeBlock(s8 *dst) {
     int last_sample = sLastSample;
     int index       = sLastIndex;
@@ -52,12 +69,12 @@ void AdpcmDecoder_decodeBlock(s8 *dst) {
     u32 written     = 0;
 
     if (audio_data_len == 0 || gAdpcmOffset >= audio_data_len) {
-        for (; written < MIXBUF_SIZE; written++)
+        for (; written < HALF_BUF; written++)
             dst[written] = 0;
         return;
     }
 
-    while (written < MIXBUF_SIZE) {
+    while (written < HALF_BUF) {
         int step, diff;
         unsigned int code;
 
@@ -69,7 +86,7 @@ void AdpcmDecoder_decodeBlock(s8 *dst) {
             code = by >> 4;
         } else {
             if (gAdpcmOffset >= audio_data_len) {
-                for (; written < MIXBUF_SIZE; written++)
+                for (; written < HALF_BUF; written++)
                     dst[written] = 0;
                 break;
             }
@@ -91,31 +108,22 @@ void AdpcmDecoder_decodeBlock(s8 *dst) {
     sLastIndex  = index;
 }
 
-// Swap de buffers + reconfiguración del DMA. Llamada al inicio del ISR.
-void AdpcmDecoder_vblank(void) {
-    // Bandera para saltar swap después de seek
-    extern u32 gSkipNextVblankSwap;
-    
-    if (gSkipNextVblankSwap) {
-        // No hacer swap, solo reconfigurar DMA con buffer actual
-        gSkipNextVblankSwap = 0;
-    } else {
-        // gCurMixBuf apunta al buffer que el DMA está reproduciendo.
-        // Hacemos swap: el buffer recién decodificado (^1) pasa a reproducirse.
-        gCurMixBuf ^= 1;
-    }
+// Timer 1 ISR (cascade from Timer 0).
+// Called exactly every HALF_BUF samples consumed by DMA.
+// 1. Swap DMA to the freshly decoded buffer.
+// 2. Decode the buffer that just finished.
+void AdpcmDecoder_timer1_isr(void) {
+    gPlayBuf ^= 1;
 
     REG_DMA1CNT_H = 0;
-    REG_DMA1SAD   = (u32)gMixBuf[gCurMixBuf];
-    REG_DMA1DAD   = 0x040000A0;   // REG_FIFO_A
+    asm volatile("eor r0, r0; eor r0, r0" ::: "r0");
+    REG_DMA1SAD   = (u32)gMixBuf[gPlayBuf];
+    REG_DMA1DAD   = 0x040000A0;
     REG_DMA1CNT_L = 1;
     REG_DMA1CNT_H = DMA_DEST_FIXED | DMA_SRC_INC | DMA_REPEAT |
                     DMA_32BIT | DMA_START_SPECIAL | DMA_ENABLE;
-}
 
-// Decodifica el siguiente bloque en el buffer inactivo. Llamada desde el ISR.
-void AdpcmDecoder_mixer(void) {
-    AdpcmDecoder_decodeBlock(gMixBuf[gCurMixBuf ^ 1]);
+    AdpcmDecoder_decodeBlock(gMixBuf[gPlayBuf ^ 1]);
 }
 
 #endif

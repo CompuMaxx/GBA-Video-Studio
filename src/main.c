@@ -18,15 +18,20 @@ static volatile u32   sVbl            = 0;
 static volatile u32   sAcc            = 0;
 static volatile bool8 sShouldCopy     = FALSE;
 static volatile bool8 sForceAudioSync = TRUE;
-static bool8 sFreePlayMode            = FALSE;
-static bool8 sControlsEnabled         = TRUE;
-static bool8 sPaused                  = FALSE;
 static bool8 sAudioMuted              = FALSE;
 static u16   sPrevKeys                = 0;
 static s32   sFrame                   = 0;
+#if AUDIO_FORMAT != 1
 static u16   sDelayedFrame            = 0;
+#endif
+#if AUDIO_FORMAT != 1
+static bool8 sControlsEnabled         = TRUE;
+static bool8 sPaused                  = FALSE;
+#endif
 
+#if AUDIO_FORMAT != 1
 #define SEEK_SECONDS(sec) ((sec) * VIDEO_FPS / 10000)
+#endif
 #define LCD_FPS 597275
 
 IWRAM_CODE void VBlankIntrHandler(void) {
@@ -36,7 +41,9 @@ IWRAM_CODE void VBlankIntrHandler(void) {
         ++sVbl;
         sAcc += VIDEO_FPS;
         if (sAcc >= LCD_FPS) {
+#if AUDIO_FORMAT != 1
             sDelayedFrame += sShouldCopy & 1;
+#endif
             sShouldCopy = TRUE;
             sAcc -= LCD_FPS;
         }
@@ -45,8 +52,11 @@ IWRAM_CODE void VBlankIntrHandler(void) {
     }
 
 #if AUDIO_FORMAT == 1
-    AdpcmDecoder_vblank();
-    AdpcmDecoder_mixer();
+    if (flags & INTR_FLAG_TIMER1) {
+        AdpcmDecoder_timer1_isr();
+        REG_IF = INTR_FLAG_TIMER1;
+        INTR_CHECK |= INTR_FLAG_TIMER1;
+    }
 #endif
 
     if (flags & INTR_FLAG_DMA1) {
@@ -58,18 +68,15 @@ void RunVideoPlayer(void) {
     SoundInit();
     VideoDecoder_reset_codebook();
     sForceAudioSync = TRUE;
-
-#if AUDIO_FORMAT == 1
-    AdpcmDecoder_seek(frame_audio_offsets[0]);
-    SoundResumeTimer();
-#endif
+    // ADPCM: seek and SoundResumeTimer fire on the first frame
+    // via sForceAudioSync, syncing to exact frame 0.
 
     while (TRUE) {
         const u8 *frameData = video_data + frame_offsets[sFrame];
 
         VideoRenderer_render_frame(frameData);
 
-        while (!sShouldCopy && !sFreePlayMode) {
+        while (!sShouldCopy) {
             if (VideoDecoder_is_rgb555_codebook_preloaded()) {
                 VBlankIntrWait();
                 continue;
@@ -89,12 +96,18 @@ void RunVideoPlayer(void) {
                   DISPLAY_WIDTH * DISPLAY_HEIGHT * sizeof(u16));
 
 #ifdef FRAME_AUDIO_OFFSET_COUNT
-        if (sDelayedFrame || sForceAudioSync) {
+        if (sForceAudioSync
+#if AUDIO_FORMAT != 1
+            || sDelayedFrame
+#endif
+        ) {
             if (!sAudioMuted) {
 #if AUDIO_FORMAT == 0
                 SoundPlay(audio_data + frame_audio_offsets[sFrame]);
 #elif AUDIO_FORMAT == 1
                 if (sForceAudioSync) {
+                    AdpcmDecoder_seek(frame_audio_offsets[sFrame]);
+                    VBlankIntrWait();
                     SoundResumeTimer();
                 }
 #endif
@@ -102,7 +115,9 @@ void RunVideoPlayer(void) {
                 SoundStop();
             }
             sForceAudioSync = FALSE;
+#if AUDIO_FORMAT != 1
             sDelayedFrame   = 0;
+#endif
         }
 #endif
 
@@ -110,17 +125,21 @@ void RunVideoPlayer(void) {
         if (sFrame >= VIDEO_FRAME_COUNT) {
             sFrame = 0;
             SoundStop();
-#if AUDIO_FORMAT == 1
-            AdpcmDecoder_seek(frame_audio_offsets[0]);
-            SoundResumeTimer();
-#endif
             VideoDecoder_reset_codebook();
             sForceAudioSync = TRUE;
+            // sForceAudioSync will fire seek+resume on the first frame of the loop.
         }
 
         // Controls
         REG_KEYINPUT;
         u16 keys    = ~REG_KEYINPUT & KEY_MASK_ALL;
+
+#if AUDIO_FORMAT != 1   // All interactive controls disabled for ADPCM:
+                        // the IMA predictor accumulates state from the stream
+                        // start and cannot be rewound or interrupted without
+                        // corrupting audio. Pause/mute both require a seek or
+                        // timer restart, which breaks predictor state.
+
         u16 pressed = keys & ~sPrevKeys;
 
         if (pressed & KEY_SELECT) sControlsEnabled = !sControlsEnabled;
@@ -168,11 +187,10 @@ void RunVideoPlayer(void) {
             }
             VideoDecoder_reset_codebook();
             VideoDecoder_preload_codebook_blocking(video_data + frame_offsets[sFrame]);
-#if AUDIO_FORMAT == 1
-            AdpcmDecoder_seek(frame_audio_offsets[sFrame]);
-            SoundResumeTimer();
+#if AUDIO_FORMAT == 0
+            SoundPlay(audio_data + frame_audio_offsets[sFrame]);
 #endif
-            sForceAudioSync = TRUE;
+            sForceAudioSync = FALSE;
             sPrevKeys = keys; continue;
         }
         if (keys & KEY_LEFT) {
@@ -186,12 +204,13 @@ void RunVideoPlayer(void) {
             }
             VideoDecoder_reset_codebook();
             VideoDecoder_preload_codebook_blocking(video_data + frame_offsets[sFrame]);
-#if AUDIO_FORMAT == 1
-            AdpcmDecoder_seek(frame_audio_offsets[sFrame]);
-            SoundResumeTimer();
+#if AUDIO_FORMAT == 0
+            SoundPlay(audio_data + frame_audio_offsets[sFrame]);
 #endif
-            sForceAudioSync = TRUE;
+            sForceAudioSync = FALSE;
         }
+
+#endif  // AUDIO_FORMAT != 1
         sPrevKeys = keys;
     }
 }
@@ -200,7 +219,7 @@ int main(void) {
     REG_DISPCNT = DISPCNT_MODE_3 | DISPCNT_BG2_ON;
     INTR_VECTOR = VBlankIntrHandler;
     REG_DISPSTAT |= DISPSTAT_VBLANK_INTR;
-    REG_IE = INTR_FLAG_VBLANK | INTR_FLAG_DMA1;
+    REG_IE = INTR_FLAG_VBLANK | INTR_FLAG_DMA1 | INTR_FLAG_TIMER1;
     REG_IME = 1;
     VideoRenderer_init();
     RunVideoPlayer();

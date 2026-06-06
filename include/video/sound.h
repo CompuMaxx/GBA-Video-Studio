@@ -10,11 +10,12 @@
 static inline u16 TimerReload(u32 sampleRate) {
     return (u16)(0x10000 - (TIMER_FREQ / sampleRate));
 }
-
 void SoundInit(void);
 
+// Stop audio DMA and both timers.
 static inline void SoundStop(void) {
     REG_DMA1CNT_H = 0;
+    REG_TM1CNT_H  = 0;
     REG_TM0CNT_H  = 0;
 }
 
@@ -31,34 +32,42 @@ static inline void SoundPlay(const u8 *data) {
 #elif AUDIO_FORMAT == 1   // IMA ADPCM 4-bit
 #include "adpcm_decoder.h"
 
-// Inicio desde el principio: resetea el decoder y arranca el timer.
-static inline void SoundPlayStart(void) {
-    AdpcmDecoder_init();
-    // gCurMixBuf = 0 tras init. El primer VBlank hará swap a 1 y reproducirá gMixBuf[1].
-    // Pre-decodificar el buffer 1 para que el primer VBlank tenga datos listos.
-    AdpcmDecoder_decodeBlock(gMixBuf[1]);
-    REG_TM0CNT_L = TimerReload(SAMPLE_RATE);
-    REG_TM0CNT_H = TIMER_ENABLE;
-    REG_DMA1CNT_H = 0;
-}
-
-// Reanuda el timer/DMA sin tocar el estado del decoder.
-// Usar después de AdpcmDecoder_seek() para no sobreescribir los buffers
-// que seek() ya pre-decodificó con el offset correcto.
+// Resume playback after AdpcmDecoder_seek().
+// Seek already pre-filled both buffers with correct data.
+// Timer 1 fires the IRQ exactly every HALF_BUF samples consumed by DMA.
+// Startup order is critical to avoid the race condition that caused desync at start:
+//   1. Stop both timers — guaranteed clean state.
+//   2. Arm DMA with buffer 0.
+//   3. Load Timer 1 reload WITHOUT enabling it yet.
+//   4. Start Timer 0 — begins counting from 0.
+//   5. Enable Timer 1 — now counts Timer 0 overflows,
+//      starting from the first complete overflow. First IRQ arrives
+//      exactly HALF_BUF samples after start.
 static inline void SoundResumeTimer(void) {
-    // Resetear FIFO para descartar cualquier dato viejo antes de reanudar.
     REG_SOUNDCNT_H = SOUND_A_MIX_FULL | SOUND_A_RIGHT_OUTPUT |
                      SOUND_A_LEFT_OUTPUT | SOUND_A_FIFO_RESET;
-    REG_TM0CNT_L = TimerReload(SAMPLE_RATE);
-    REG_TM0CNT_H = TIMER_ENABLE;
-    
-    // Iniciar DMA inmediatamente con el buffer 0 (gCurMixBuf ya es 0 después de seek)
+
+    // 1. Stop both timers.
+    REG_TM1CNT_H = 0;
+    REG_TM0CNT_H = 0;
+
+    // 2. Arm DMA with buffer 0.
     REG_DMA1CNT_H = 0;
     REG_DMA1SAD   = (u32)gMixBuf[0];
-    REG_DMA1DAD   = 0x040000A0;   // REG_FIFO_A
+    REG_DMA1DAD   = 0x040000A0;
     REG_DMA1CNT_L = 1;
     REG_DMA1CNT_H = DMA_DEST_FIXED | DMA_SRC_INC | DMA_REPEAT |
                     DMA_32BIT | DMA_START_SPECIAL | DMA_ENABLE;
+
+    // 3. Load Timer 1 reload without enabling it.
+    REG_TM1CNT_L = (u16)(0x10000 - HALF_BUF);
+
+    // 4. Start Timer 0 — uses exact ADPCM_TIMER_RELOAD from encoder (nice rate).
+    REG_TM0CNT_L = (u16)(0x10000 - ADPCM_TIMER_RELOAD);
+    REG_TM0CNT_H = TIMER_ENABLE;
+
+    // 5. Enable Timer 1 — counts from the first complete Timer 0 overflow.
+    REG_TM1CNT_H = TIMER_CASCADE | TIMER_INTR_ENABLE | TIMER_ENABLE;
 }
 
 #endif

@@ -5,16 +5,11 @@ import pathlib
 import struct
 import subprocess
 import os
-from core_encoder import BYTES_PER_BLOCK
 
 # ---------------------------------------------------------------------------
-# GBA-native FPS values (tested and supported set)
-# Reduced to values that work smoothly on hardware/emulator.
-# Preferred quality tiers:
-#  - High: 19.9092
-#  - Medium: 14.9319
-#  - Low: 11.9455
-# Experimental/for-testing: 9.9546, 8.5325, 7.4659, 6.6364, 5.9727
+# GBA-native FPS values (tested and supported set).
+# 19.9092 FPS is only supported with PCM audio — ADPCM sync is only
+# guaranteed up to 14.9319 FPS due to ROM bandwidth constraints.
 # ---------------------------------------------------------------------------
 GBA_NATIVE_FPS = {
     1: 19.9092,
@@ -27,16 +22,17 @@ GBA_NATIVE_FPS = {
     8: 5.9727,
 }
 
-# Valid GBA audio sample rates
-GBA_AUDIO_RATES = [11025, 22050, 44100]
+# Maximum FPS that guarantees correct ADPCM audio sync.
+GBA_ADPCM_MAX_FPS = 14.9319
 
 def nearest_gba_fps(fps: float) -> float:
     """Return the GBA-native FPS closest to the requested value."""
     return min(GBA_NATIVE_FPS.values(), key=lambda x: abs(x - fps))
 
 def nearest_gba_audio_rate(rate: int) -> int:
-    """Return the nearest valid GBA audio sample rate."""
-    return min(GBA_AUDIO_RATES, key=lambda x: abs(x - rate))
+    """Return the nearest valid GBA audio sample rate (PCM)."""
+    # For ADPCM, snapping is handled by AudioEncoder using the nice-rate table.
+    return min(GBA_NATIVE_FPS.values(), key=lambda x: abs(x - rate))
 
 
 def _compute_lookup_table_bins() -> dict:
@@ -210,6 +206,54 @@ def write_source(path_bin: pathlib.Path, data: bytes, frame_offsets: list):
     # converts .bin files into object files (bin2o). Creating a separate
     # `src/binary_data.c` defines the same symbols and causes multiple-definition
     # linker errors. Keep generation limited to writing the .bin files only.
+
+
+# ---------------------------------------------------------------------------
+# Standalone entry point: regenerate video_data.h + lookup .bin files without
+# re-encoding the video. Useful when the files were accidentally deleted.
+# Usage: python -m encoder.video_encoder_utils  (from the project root)
+#        python encoder/video_encoder_utils.py
+# ---------------------------------------------------------------------------
+def _regen_standalone():
+    """
+    Read VIDEO_FRAME_COUNT / VIDEO_TOTAL_BYTES / VIDEO_FPS / UNIFIED_CODEBOOK_SIZE
+    from the existing video_data.h, recompute the lookup tables and rewrite both
+    the header and the four .bin files. No heavy dependencies required.
+    """
+    import re as _re
+
+    root = pathlib.Path(__file__).parent.parent
+    header_path = root / "include" / "video" / "video_data.h"
+
+    if not header_path.exists():
+        print(f"❌ {header_path} not found — run the full encoder first.")
+        return 1
+
+    src = header_path.read_text(encoding="utf-8")
+
+    def _get(name):
+        m = _re.search(rf"#define\s+{name}\s+(\S+)", src)
+        if not m:
+            raise ValueError(f"Constant {name} not found in video_data.h")
+        return m.group(1)
+
+    frame_cnt   = int(_get("VIDEO_FRAME_COUNT"))
+    total_bytes = int(_get("VIDEO_TOTAL_BYTES"))
+    cb_size     = int(_get("UNIFIED_CODEBOOK_SIZE"))
+    fps_raw     = int(_get("VIDEO_FPS"))
+    output_fps  = fps_raw / 10000.0
+
+    print(f"  frame_cnt={frame_cnt}, total_bytes={total_bytes}, "
+          f"cb_size={cb_size}, fps={output_fps:.4f}")
+
+    write_header(header_path, frame_cnt, total_bytes, cb_size, output_fps)
+    print("✓ include/video/video_data.h regenerated")
+    print("✓ video/*.bin lookup tables written")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_regen_standalone())
 
 
 def _get_video_info(video_path: str) -> tuple:

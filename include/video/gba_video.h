@@ -33,7 +33,8 @@
 // ---------------------------------------------------------------------------
 // Timer control
 // ---------------------------------------------------------------------------
-#define TIMER_START  TIMER_ENABLE   // alias for clarity
+#define TIMER_START   TIMER_ENABLE   // alias for clarity
+#define TIMER_CASCADE 0x04           // increment on previous timer overflow
 
 // ---------------------------------------------------------------------------
 // Interrupt vector (GBA BIOS uses 0x3007FFC)

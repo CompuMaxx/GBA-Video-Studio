@@ -3,8 +3,8 @@
 
 #include "gba/types.h"
 
-// Usar IWRAM para debug (0x03007000 - 0x03007FFF)
-// Los primeros 32KB de IWRAM son seguros
+// Use IWRAM for debug (0x03007000 - 0x03007FFF)
+// First 32KB of IWRAM are safe
 #define DEBUG_BASE ((vu32*)0x03007000)
 #define DEBUG_SIZE 256
 

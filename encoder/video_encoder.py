@@ -43,41 +43,26 @@ def _signal_handler(sig, frame):
     sys.exit(0)
 
 from video_encoder_core import VideoEncoderCore
-from video_encoder_utils import extract_frames_from_video
+from video_encoder_utils import extract_frames_from_video, GBA_ADPCM_MAX_FPS
 from core_encoder import DEFAULT_UNIFIED_CODEBOOK_SIZE, DEFAULT_ENABLED_SEGMENTS_BITMAP, DEFAULT_ENABLED_MEDIUM_SEGMENTS_BITMAP
 from motion_compensation import DEFAULT_UPDATE_THRESHOLD
 
 def parse_sample_rate(value):
     """
-    Parse sample rate from string like '11k', '22k', '18k', '44k', or raw number.
-    Returns integer sample rate.
+    Parse audio sample rate. Accepts integers in range 6500-44100.
+    For ADPCM the encoder will snap to the nearest nice rate automatically.
     """
     if isinstance(value, int):
         return value
-    
-    value = str(value).lower().strip()
-    
-    # Handle shortcuts like 11k, 22k, 18k, 44k
-    import re
-    match = re.match(r'^(\d+)\s*k$', value)
-    if match:
-        rate = int(match.group(1))
-        if rate == 11:
-            return 11025
-        elif rate == 18:
-            return 18157
-        elif rate == 22:
-            return 22050
-        elif rate == 44:
-            return 44100
-        else:
-            return rate * 1000
-    
-    # Handle raw number
     try:
-        return int(value)
+        rate = int(str(value).strip())
     except ValueError:
-        raise argparse.ArgumentTypeError(f"Invalid sample rate: {value}. Use numbers like 11025, 18157, or shortcuts like 11k, 18k, 22k, 44k")
+        raise argparse.ArgumentTypeError(
+            f"Invalid sample rate: {value!r}. Use an integer between 6500 and 44100.")
+    if rate < 6500 or rate > 44100:
+        raise argparse.ArgumentTypeError(
+            f"Sample rate {rate} out of range. Must be between 6500 and 44100 Hz.")
+    return rate
 
 def main():
     global _tmp_dir
@@ -90,7 +75,8 @@ def main():
     pa.add_argument("--duration", type=parse_duration, default=None,
                    help="Seconds to encode, or 'full' to use the entire video. Default: full video")
     pa.add_argument("--fps", type=float, default=None,
-                   help="Target FPS — snapped to nearest GBA-native value. Default: 11.9455")
+                   help="Target FPS — snapped to nearest GBA-native value. "
+                        "Default: 9.9546. Max for ADPCM audio: 14.9319.")
     pa.add_argument("--out", default="video/video_data")
     pa.add_argument("--i-frame-interval", type=int, default=60)
     pa.add_argument("--diff-threshold", type=float, default=2.5)
@@ -119,12 +105,14 @@ def main():
                    help="Disable motion compensation")
     pa.add_argument("--motion-update-threshold", type=int, default=DEFAULT_UPDATE_THRESHOLD,
                    help="Motion compensation update threshold: max 2x2 blocks to update in 8x8 block (default 8)")
-    pa.add_argument("--audio-sample-rate", type=parse_sample_rate, default=11025,
-                   help="Audio sample rate. Use numbers like 11025, 18157, 22050, 44100, "
-                        "or shortcuts: 11k, 18k, 22k, 44k. Default: 11025 (11k)")
+    pa.add_argument("--audio-sample-rate", type=parse_sample_rate, default=18157,
+                   help="Audio sample rate in Hz (6500-44100). "
+                        "PCM: any value in range. "
+                        "ADPCM: snapped to nearest nice rate (6689, 10512, 11468, 13379, 18157, 20068, 21024). "
+                        "Default: 18157 Hz.")
     pa.add_argument("--audio-format", choices=["pcm", "adpcm"], default="pcm",
                    help="Audio format: 'pcm' (8-bit signed, default) or 'adpcm' "
-                        "(IMA ADPCM 4-bit, ~50%% smaller)")
+                        "(IMA ADPCM 4-bit, ~50%% smaller, max 14.9319 fps)")
     pa.add_argument("--no-audio", action="store_true",
                    help="Disable audio extraction")
     pa.add_argument("--audio-only", action="store_true",
@@ -140,7 +128,7 @@ def main():
                                      audio_format=args.audio_format)
         full_duration = args.duration is None
         frames, actual_output_fps, mmap_path = extract_frames_from_video(
-            args.input, args.duration, args.fps, full_duration, args.dither
+            args.input, args.duration, args.fps if args.fps else 9.9546, full_duration, args.dither
         )
         frame_count = len(frames)
         audio_duration = frame_count / actual_output_fps
@@ -152,6 +140,9 @@ def main():
         include_dir = pathlib.Path(__file__).parent.parent / "include" / "video"
         include_dir.mkdir(parents=True, exist_ok=True)
         audio_header_path = include_dir / "audio_data.h"
+        video_fps_raw = int(round(actual_output_fps * 10000))
+        frame_audio_offsets = audio_encoder.recalculate_frame_offsets(
+            len(frame_audio_offsets), len(audio_data), video_fps_raw)
         audio_encoder.write_audio_header(audio_header_path, audio_data, audio_duration, i_frame_audio_offsets, frame_audio_offsets)
         audio_encoder.write_audio_bin_files(output_base.parent, audio_data, i_frame_audio_offsets, frame_audio_offsets)
         print(f"✓ Audio files generated: {audio_header_path} / audio_data.bin")
@@ -160,13 +151,18 @@ def main():
     # Extract frames (saved to disk memmap, not held in RAM)
     full_duration = args.duration is None
     frames, actual_output_fps, mmap_path = extract_frames_from_video(
-        args.input, args.duration, args.fps, full_duration, args.dither
+        args.input, args.duration, args.fps if args.fps else 9.9546, full_duration, args.dither
     )
     _tmp_dir = str(pathlib.Path(mmap_path).parent)  # register for cleanup on Ctrl+C
 
     if args.fps is not None and args.fps > actual_output_fps:
         print(f"⚠️  Requested FPS ({args.fps:.4f}) > source FPS ({actual_output_fps:.4f}). Using source FPS.")
     used_fps = actual_output_fps
+
+    # Warn if ADPCM is used with a FPS that exceeds the sync-safe limit
+    if args.audio_format == "adpcm" and used_fps > GBA_ADPCM_MAX_FPS + 0.01:
+        print(f"⚠️  ADPCM audio sync is only guaranteed up to {GBA_ADPCM_MAX_FPS} FPS.")
+        print(f"   Current FPS: {used_fps:.4f}. Consider --audio-format pcm or a lower --fps.")
 
     # Audio
     audio_data = None
@@ -219,6 +215,9 @@ def main():
             include_dir = pathlib.Path(__file__).parent.parent / "include" / "video"
             include_dir.mkdir(parents=True, exist_ok=True)
             audio_header_path = include_dir / "audio_data.h"
+            video_fps_raw = int(round(used_fps * 10000))
+            frame_audio_offsets = audio_encoder.recalculate_frame_offsets(
+                len(frame_audio_offsets), len(audio_data), video_fps_raw)
             audio_encoder.write_audio_header(audio_header_path, audio_data, audio_duration, i_frame_audio_offsets, frame_audio_offsets)
             audio_encoder.write_audio_bin_files(output_base.parent, audio_data, i_frame_audio_offsets, frame_audio_offsets)
             print(f"✓ Audio files generated: {audio_header_path} / audio_data.bin")

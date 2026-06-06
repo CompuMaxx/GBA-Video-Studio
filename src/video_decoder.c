@@ -154,12 +154,11 @@ void VideoDecoder_preload_codebook(const u8 *src) {
 }
 
 void VideoDecoder_preload_codebook_blocking(const u8 *src) {
-    // Llama a preload_codebook repetidamente hasta que el codebook RGB555
-    // esté completamente listo. Necesita exactamente 2 llamadas:
-    //   1ra: copia el codebook YUV (sCodebookLoaded = TRUE)
-    //   2da: convierte YUV → RGB555 (sRgb555Loaded = TRUE)
-    // Cada llamada hace VBlankIntrWait() internamente, por lo que esta
-    // función bloquea ~2 VBlanks (~33ms) — aceptable en un seek.
+    // Calls preload_codebook repeatedly until the RGB555 codebook is fully ready.
+    // Requires exactly 2 calls:
+    //   1st: copies YUV codebook (sCodebookLoaded = TRUE)
+    //   2nd: converts YUV → RGB555 (sRgb555Loaded = TRUE)
+    // Each call does VBlankIntrWait() internally, blocking ~2 VBlanks (~33ms) — acceptable on seek.
     while (!VideoDecoder_is_rgb555_codebook_preloaded())
         VideoDecoder_preload_codebook(src);
 }
