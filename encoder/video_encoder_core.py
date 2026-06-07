@@ -16,7 +16,7 @@ from video_encoder_stats import EncodingStats
 from video_encoder_utils import write_header, write_source
 from motion_compensation import motion_stats
 
-# 全局函数，用于多进程
+# Module-level function required for multiprocessing spawn pickling.
 def _worker_init_ignore_sigint():
     """Top-level worker initializer — must be module-level for spawn pickling."""
     import signal as _signal
@@ -128,7 +128,6 @@ def sort_single_gop_worker_sliced(args):
         results.append((abs_gop_start, gop_data))
     return results
 
-# 简化的统计数据结构，用于多进程
 class SimpleStats:
     """Simplified stats structure for inter-process transfer."""
     def __init__(self):
@@ -153,11 +152,9 @@ class SimpleStats:
         self.small_blocks_per_update = []
         self.medium_blocks_per_update = []
         self.full_blocks_per_update = []
-        # 新增：块数分布统计
         self.small_blocks_distribution = {1: 0, 2: 0, 3: 0, 4: 0}
         self.medium_blocks_distribution = {1: 0, 2: 0, 3: 0, 4: 0}
         self.full_blocks_distribution = {1: 0, 2: 0, 3: 0, 4: 0}
-        # 运动补偿统计信息
         self.motion_stats_dict = None
 
 def encode_frame_chunk_worker(args):
