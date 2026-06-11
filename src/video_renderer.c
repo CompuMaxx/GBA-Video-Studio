@@ -4,8 +4,8 @@
 #include "video_renderer.h"
 #include "video_decoder.h"
 
-// EWRAM single-buffer: decoded frame pixels before DMA to VRAM
-EWRAM_DATA u16 gVideoFrameBuffer[DISPLAY_WIDTH * DISPLAY_HEIGHT];
+// EWRAM single-buffer: decoded frame pixels before copy to VRAM
+__attribute__((aligned(4))) EWRAM_DATA u16 gVideoFrameBuffer[DISPLAY_WIDTH * DISPLAY_HEIGHT];
 
 void VideoRenderer_init(void) {
     VideoDecoder_init();

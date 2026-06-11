@@ -63,11 +63,10 @@ Any value passed is automatically snapped to the nearest native value.
 | 8.5325 | Moderate |
 | **9.9546** | Default — good balance |
 | 11.9455 | Smooth motion |
-| 14.9319 | High motion (max for ADPCM) |
-| 19.9092 | Maximum smoothness — **PCM only** |
+| 14.9319 | High motion (max supported) |
 
-> **Note:** 19.9092 FPS is only supported with PCM audio.
-> ADPCM audio sync is only guaranteed up to **14.9319 FPS**.
+> **Note:** 14.9319 FPS is the maximum supported rate.
+> Higher FPS values cause lag because `CpuFastCopy` cannot transfer the framebuffer in time.
 
 ---
 
@@ -128,73 +127,113 @@ encode input.mp4 --duration full  :: entire video (default)
 
 ---
 
-### `--i-frame-interval` — Keyframe interval
+## Encoder Parameters Reference
 
-**Default:** `60`
+### Video parameters
 
-Controls the GOP size. Each I-frame includes a full codebook (~1.5 KB) plus all pixel data.
+| Parameter | Flag | Default | Range / Values | Effect on result |
+|---|---|---|---|---|
+| Target FPS | `--fps` | 9.9546 | 5.97 / 6.64 / 7.47 / 8.53 / 9.95 / 11.95 / **14.93 max** | Higher = smoother motion, larger file. Snapped to nearest native value |
+| Duration | `--duration` | `full` | seconds or `full` | Encode only the first N seconds |
+| I-frame interval | `--i-frame-interval` | 60 | 1–∞ | Frames between keyframes. Shorter = better seek, larger file |
+| Diff threshold | `--diff-threshold` | 2.5 | 0.0–50.0 | Min Y-channel MSE to flag a 2×2 block as changed. Lower = sharper, larger file |
+| Variance threshold | `--variance-threshold` | 10.0 | 0.0–100.0 | MSE threshold separating flat-color blocks from texture blocks |
+| Color fallback | `--color-fallback-threshold` | 10.0 | 0.0–∞ | Distance at which a flat-color block falls back to texture encoding |
+| Force I threshold | `--force-i-threshold` | 0.7 | 0.0–1.0 | If this fraction of blocks changed, force an I-frame |
+| Codebook size | `--codebook-size` | 256 | 2–256 | VQ codebook entries (0xFF reserved → 254 usable). Larger = better quality |
+| K-means iterations | `--kmeans-max-iter` | 200 | 1–∞ | Codebook training iterations. More = better quality, slower encode |
+| I-frame weight | `--i-frame-weight` | 3 | 1–∞ | Weight multiplier for I-frame blocks in codebook clustering |
+| Dithering | `--dither` / `--no-dither` | on | on / off | Floyd-Steinberg dithering. Reduces banding, negligible size difference |
+| Motion compensation | `--no-motion-compensation` | on | on / off | Disable 8×8 block motion vectors. Faster encode, larger P-frames |
+| Motion threshold | `--motion-update-threshold` | 6 | 0–∞ | Max 2×2 sub-blocks to update inside an 8×8 MC candidate block |
+| Segments bitmap | `--enabled-segments-bitmap` | 0xFFFF | bitmask | Which 4-bit codebook segments are enabled (16 segments) |
+| Medium segments | `--enabled-medium-segments-bitmap` | 0x0F | bitmask | Which 6-bit codebook segments are enabled (4 segments) |
+| Max workers | `--max-workers` | CPU count | 1–∞ | Parallel encoding workers. Reduce to lower RAM usage |
 
-- Smaller interval (e.g. 30): faster seek, larger file, better for high-motion content
-- Larger interval (e.g. 120): smaller file, suitable for static content
+### Audio parameters
+
+| Parameter | Flag | Default | Range / Values | Effect on result |
+|---|---|---|---|---|
+| Audio format | `--audio-format` | `pcm` | `pcm` / `adpcm` | PCM: 8-bit direct DMA, ~18 KB/s. ADPCM: 4-bit IMA, ~9 KB/s (~50% smaller) |
+| Sample rate | `--audio-sample-rate` | 18157 | 6500–44100 Hz | PCM: any integer. ADPCM: snapped to nearest nice rate (see table below) |
+| Volume | `--volume` | 100.0 | 0–∞ % | Audio volume scale. 200 = double, 50 = half |
+| No audio | `--no-audio` | off | flag | Skip audio entirely |
+
+### ADPCM nice rates
+
+Only these sample rates guarantee zero accumulated A/V sync error for ADPCM
+(Timer 0 reload divides exactly into one VBlank period):
+
+| Reload | Real rate (Hz) | Samples/frame |
+|--------|----------------|---------------|
+| 2508 | 6689 | 112 |
+| 1596 | 10512 | 176 |
+| 1463 | 11468 | 192 |
+| 1254 | 13379 | 224 |
+| 924 | 18157 | 304 |
+| 836 | 20068 | 336 |
+| 798 | 21024 | 352 |
+| 627 | 26758 | 448 |
+| 532 | 31536 | 528 |
+| 462 | 36314 | 608 |
+| 399 | 42048 | 704 |
+
+The encoder snaps any requested rate to the nearest nice rate and reports
+the actual rate used during encoding.
 
 ---
 
-### `--dither` / `--no-dither`
-
-**Default:** dithering **on**
-
-Floyd-Steinberg error diffusion reduces color banding on gradients.
-Pass `--no-dither` for faster encoding at slightly lower quality.
-
----
-
-### `--max-workers`
-
-**Default:** all CPU cores
-
-```cmd
-encode input.mp4 --max-workers 2   :: lower RAM usage, slower
-```
-
----
-
-### `--no-audio`
-
-Skip audio extraction entirely.
-
----
-
-## Controls (on GBA)
+## Controls (GBA_Video.gba standalone)
 
 | Button | Action | PCM | ADPCM |
 |--------|--------|-----|-------|
-| START or A | Pause / Resume | ✓ | ✗ |
-| B | Mute / Unmute | ✓ | ✗ |
+| START or A | Pause / Resume | ✓ | ✓ |
+| B | Mute / Unmute | ✓ | ✓ |
 | SELECT | Toggle free-play mode | ✓ | ✗ |
 | RIGHT | Fast forward 3 seconds | ✓ | ✗ |
 | LEFT | Rewind 3 seconds | ✓ | ✗ |
 
-**All controls are disabled for ADPCM.** The IMA ADPCM predictor accumulates
-state continuously from the start of the stream. Any interruption — pause,
-mute, seek — requires restarting or repositioning the timer and predictor,
-which corrupts audio. The video plays through from start to end without interaction.
+**Pause (START / A):** freezes the current video frame and stops audio.
+Resume restarts audio from where it was.
+
+**Mute (B):** stops audio output while the video and ADPCM decoder continue
+running. Unmute re-arms audio from the current decoder state — no seek needed.
+
+**Seek (PCM only):** ADPCM cannot seek because the IMA predictor accumulates
+state from stream start; repositioning without a warmup decode corrupts audio.
+
+**SELECT (PCM only):** toggles free-play mode which disables all other controls.
+
+> **Decompilation projects (pokefirered, pokeemerald, etc.):** navigation
+> controls are not available in `video.c`. Playback can be interrupted via
+> a configurable skip key (`VIDEO_SKIP_KEY`, default `A_BUTTON`).
+> See `VIDEO_PLAYER_INTEGRATION.md` for details.
 
 ---
 
 ## File Size Reference
 
-Approximate sizes at default settings (9.9546 fps, PCM 18157 Hz):
+Measured with real content at default encoder settings. Video size varies with content complexity.
 
-| Duration | Video only | With PCM audio | With ADPCM audio |
-|----------|-----------|----------------|------------------|
-| 1 min | ~1.2–2.8 MB | ~2.3–3.9 MB | ~1.7–3.3 MB |
-| 10 min | ~12–28 MB | ~22–38 MB | ~17–33 MB |
-| 30 min | ~36–85 MB | ~67–116 MB | ~52–101 MB |
+| FPS | Video/min | PCM 44100 Hz | PCM 18157 Hz | PCM 11025 Hz | ADPCM 18157 Hz |
+|-----|-----------|--------------|--------------|--------------|----------------|
+| 14.9319 | ~6.0 MB | ~8.6 MB | ~6.9 MB | ~6.7 MB | ~6.5 MB |
+| 11.9455 | ~4.9 MB | ~7.5 MB | ~5.8 MB | ~5.6 MB | ~5.4 MB |
+| **9.9546** | **~4.2 MB** | **~6.7 MB** | **~5.0 MB** | **~4.8 MB** | **~4.6 MB** |
+| 8.5325 | ~3.6 MB | ~6.1 MB | ~4.4 MB | ~4.2 MB | ~4.0 MB |
+| 7.4659 | ~3.2 MB | ~5.7 MB | ~4.0 MB | ~3.8 MB | ~3.6 MB |
+| 6.6364 | ~2.8 MB | ~5.4 MB | ~3.6 MB | ~3.5 MB | ~3.3 MB |
+| 5.9727 | ~2.5 MB | ~5.1 MB | ~3.3 MB | ~3.2 MB | ~3.0 MB |
 
-A standard 32 MB flash cartridge holds approximately:
-- ~14 min at 9.9546 fps + PCM 18157 Hz
-- ~18 min at 9.9546 fps + ADPCM 18157 Hz
-- ~25 min at 9.9546 fps, no audio
+> ADPCM audio size is ~50% smaller than PCM at equivalent sample rate. ADPCM rates are snapped to GBA nice rates; 18157 Hz is the default.
+
+### 32 MB cartridge capacity (approx.)
+
+| FPS | PCM 44100 Hz | PCM 18157 Hz | ADPCM 18157 Hz | No audio |
+|-----|--------------|--------------|----------------|----------|
+| 14.9319 | ~3:45 | ~4:45 | ~5:00 | ~5:30 |
+| 9.9546 | ~4:45 | ~6:30 | ~7:00 | ~7:45 |
+| 5.9727 | ~6:10 | ~9:45 | ~10:45 | ~12:45 |
 
 ---
 
@@ -246,7 +285,7 @@ and the four lookup table `.bin` files. No heavy dependencies required.
 :: Default encode (9.9546 fps, PCM 18157 Hz)
 encode input.mp4
 
-:: ADPCM audio — ~50% smaller, no seeking
+:: ADPCM audio — ~50% smaller
 encode input.mp4 --audio-format adpcm
 
 :: Higher quality video
@@ -255,8 +294,8 @@ encode input.mp4 --fps 14.9319 --audio-sample-rate 21024
 :: Smallest possible file
 encode input.mp4 --fps 5.9727 --audio-format adpcm --audio-sample-rate 6689
 
-:: PCM-only at maximum FPS
-encode input.mp4 --fps 19.9092 --audio-format pcm --audio-sample-rate 21024
+:: Maximum FPS with PCM audio
+encode input.mp4 --fps 14.9319 --audio-format pcm --audio-sample-rate 21024
 
 :: First 60 seconds for testing
 encode input.mp4 --duration 60
@@ -268,12 +307,6 @@ encode input.mp4 --no-audio
 ---
 
 ## Troubleshooting
-
-**Video plays too fast/slow:** Check `VIDEO_FPS` in `include/video/video_data.h`.
-
-**Audio out of sync with ADPCM:** Ensure FPS ≤ 14.9319. Re-encode with a compatible rate.
-
-**Audio out of sync with PCM:** Use a GBA-native audio rate. The actual rate used is shown during encoding.
 
 **Out of memory:** `encode input.mp4 --max-workers 2`
 

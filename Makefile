@@ -172,6 +172,8 @@ clean:
 	@rm -f video/*.*
 	@rm -f include/video/audio_data.h \
 	       include/video/video_data.h
+	@rm -fr output/
+	@echo output/ cleaned
 
 
 #---------------------------------------------------------------------------------

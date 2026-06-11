@@ -19,6 +19,14 @@ static inline void SoundStop(void) {
     REG_TM0CNT_H  = 0;
 }
 
+static inline void SoundMute(void) {
+    REG_SOUNDCNT_X = 0;
+}
+
+static inline void SoundUnmute(void) {
+    REG_SOUNDCNT_X = SOUND_MASTER_ENABLE;
+}
+
 #if AUDIO_FORMAT == 0   // PCM 8-bit signed
 static inline void SoundPlay(const u8 *data) {
     SoundStop();

@@ -43,7 +43,7 @@ def _signal_handler(sig, frame):
     sys.exit(0)
 
 from video_encoder_core import VideoEncoderCore
-from video_encoder_utils import extract_frames_from_video, GBA_ADPCM_MAX_FPS
+from video_encoder_utils import extract_frames_from_video, GBA_ADPCM_MAX_FPS, GBA_MAX_FPS
 from core_encoder import DEFAULT_UNIFIED_CODEBOOK_SIZE, DEFAULT_ENABLED_SEGMENTS_BITMAP, DEFAULT_ENABLED_MEDIUM_SEGMENTS_BITMAP
 from motion_compensation import DEFAULT_UPDATE_THRESHOLD
 
@@ -76,7 +76,7 @@ def main():
                    help="Seconds to encode, or 'full' to use the entire video. Default: full video")
     pa.add_argument("--fps", type=float, default=None,
                    help="Target FPS — snapped to nearest GBA-native value. "
-                        "Default: 9.9546. Max for ADPCM audio: 14.9319.")
+                        "Default: 9.9546. Max supported: 14.9319.")
     pa.add_argument("--out", default="video/video_data")
     pa.add_argument("--i-frame-interval", type=int, default=60)
     pa.add_argument("--diff-threshold", type=float, default=2.5)
@@ -222,9 +222,36 @@ def main():
             audio_encoder.write_audio_bin_files(output_base.parent, audio_data, i_frame_audio_offsets, frame_audio_offsets)
             print(f"✓ Audio files generated: {audio_header_path} / audio_data.bin")
 
+        # Generate decompilation project output/ files.
+        from video_encoder_utils import copy_decoproject_output
+        project_root  = pathlib.Path(__file__).parent.parent
+        video_bin_dir = pathlib.Path(args.out).parent
+        audio_fmt     = args.audio_format if not args.no_audio else "pcm"
+        _spf    = int(getattr(audio_encoder, 'samples_per_frame', 0)) if audio_data else 0
+        _reload = int(getattr(audio_encoder, 'timer_reload',      0)) if audio_data else 0
+        _sr     = getattr(audio_encoder, 'real_sample_rate', args.audio_sample_rate) if audio_data else args.audio_sample_rate
+        _dur_ms = int(audio_duration * 1000) if audio_data else 0
+        _alen   = len(audio_data) if audio_data else 0
+        _fcnt   = len(frame_audio_offsets) if (audio_data and frame_audio_offsets) else 0
+        _inc    = pathlib.Path(__file__).parent.parent / "include" / "video"
+        copy_decoproject_output(
+            project_root       = project_root,
+            video_bin_dir      = video_bin_dir,
+            include_video_dir  = _inc,
+            audio_format       = audio_fmt,
+            frame_cnt          = len(frame_offsets),
+            total_bytes        = len(all_data),
+            codebook_size      = args.codebook_size,
+            output_fps         = used_fps,
+            sample_rate        = int(_sr),
+            adpcm_timer_reload = _reload,
+            adpcm_spf          = _spf,
+            audio_duration_ms  = _dur_ms,
+            audio_data_len     = _alen,
+            frame_audio_count  = _fcnt,
+        )
+
     except KeyboardInterrupt:
-        print("\n\n⚠️  Interrupted by user (Ctrl+C)")
-    finally:
         # Always clean up temp files
         del frames
         _cleanup_temp()

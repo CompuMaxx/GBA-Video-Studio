@@ -93,7 +93,6 @@ def build_gba():
     msys2_shell = Path("C:/devkitPro/msys2/msys2_shell.cmd")
 
     if msys2_shell.exists():
-        # Use devkitPro's own MSYS2 shell — has correct PATH and env vars
         make_cmd = (
             f"cd '{project_dir}' && "
             f"export DEVKITPRO=/opt/devkitpro && "
@@ -102,7 +101,6 @@ def build_gba():
         )
         cmd = [str(msys2_shell), "-defterm", "-no-start", "-mingw32", "-c", make_cmd]
     else:
-        # Fallback: run make directly with Windows env vars
         print("  (MSYS2 shell not found, trying make directly)")
         env = os.environ.copy()
         env["DEVKITPRO"] = "C:/devkitPro"
@@ -235,8 +233,8 @@ def main():
                        help="Seconds to encode, or 'full' to use the entire video. Default: full video")
     parser.add_argument("--fps", type=float, default=None,
                        help="Target FPS — snapped to nearest supported GBA-native value "
-                            "(5.9727, 6.6364, 7.4659, 8.5325, 9.9546, 11.9455, 14.9319, 19.9092). "
-                            "Default: 11.9455 fps")
+                            "(5.9727, 6.6364, 7.4659, 8.5325, 9.9546, 11.9455, 14.9319). "
+                            "Default: 11.9455 fps. Max: 14.9319.")
     parser.add_argument("--i-frame-interval", type=int, default=60,
                        help="Frames between I-frames (default: 60)")
     parser.add_argument("--audio-sample-rate", type=str, default="11025",
