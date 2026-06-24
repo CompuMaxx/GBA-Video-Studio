@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#encoder/video_encoder.py
 
 import argparse
 import pathlib
@@ -6,7 +6,13 @@ import signal
 import shutil
 import sys
 
-# Global temp dir reference for cleanup on interrupt
+if sys.stdout.encoding and sys.stdout.encoding.lower() != 'utf-8':
+    try:
+        sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+        sys.stderr.reconfigure(encoding='utf-8', errors='replace')
+    except Exception:
+        pass
+
 _tmp_dir = None
 
 
@@ -27,7 +33,6 @@ def parse_duration(value):
     return duration
 
 def _cleanup_temp():
-    """Remove temp/ directory if it exists."""
     global _tmp_dir
     if _tmp_dir and pathlib.Path(_tmp_dir).exists():
         try:
@@ -37,21 +42,16 @@ def _cleanup_temp():
             pass
 
 def _signal_handler(sig, frame):
-    """Handle Ctrl+C — clean up temp files then exit."""
     print("\n\n⚠️  Interrupted by user (Ctrl+C)")
     _cleanup_temp()
     sys.exit(0)
 
 from video_encoder_core import VideoEncoderCore
-from video_encoder_utils import extract_frames_from_video, GBA_ADPCM_MAX_FPS, GBA_MAX_FPS
+from video_encoder_utils import extract_frames_from_video
 from core_encoder import DEFAULT_UNIFIED_CODEBOOK_SIZE, DEFAULT_ENABLED_SEGMENTS_BITMAP, DEFAULT_ENABLED_MEDIUM_SEGMENTS_BITMAP
 from motion_compensation import DEFAULT_UPDATE_THRESHOLD
 
 def parse_sample_rate(value):
-    """
-    Parse audio sample rate. Accepts integers in range 6500-44100.
-    For ADPCM the encoder will snap to the nearest nice rate automatically.
-    """
     if isinstance(value, int):
         return value
     try:
@@ -67,16 +67,21 @@ def parse_sample_rate(value):
 def main():
     global _tmp_dir
 
-    # Register Ctrl+C handler
     signal.signal(signal.SIGINT, _signal_handler)
 
     pa = argparse.ArgumentParser(description="Encode to GBA YUV9 with unified codebook")
     pa.add_argument("input")
     pa.add_argument("--duration", type=parse_duration, default=None,
                    help="Seconds to encode, or 'full' to use the entire video. Default: full video")
+    pa.add_argument("--start-time", type=float, default=0.0,
+                   help="Start time in seconds (default: 0 = beginning of video)")
     pa.add_argument("--fps", type=float, default=None,
                    help="Target FPS — snapped to nearest GBA-native value. "
                         "Default: 9.9546. Max supported: 14.9319.")
+    pa.add_argument("--no-letterbox", action="store_true",
+                   help="Stretch video to 240×160 instead of letterboxing/pillarboxing")
+    pa.add_argument("--crop", type=str, default=None,
+                   help="Crop source before scaling: x,y,w,h (pixel coordinates in source resolution)")
     pa.add_argument("--out", default="video/video_data")
     pa.add_argument("--i-frame-interval", type=int, default=60)
     pa.add_argument("--diff-threshold", type=float, default=2.5)
@@ -119,22 +124,31 @@ def main():
                    help="Export audio files only, skip video processing")
     pa.add_argument("--volume", type=float, default=100.0,
                    help="Audio volume percent (100=original, 200=double, 50=half)")
+    pa.add_argument("--skip-key", type=int, default=0x0001,
+                   help="GBA button bitmask for the skip key (default: 0x0001 = A_BUTTON). "
+                        "Pass 0 to disable. Combine buttons with bitwise OR "
+                        "(e.g. 0x0009 = A_BUTTON|START_BUTTON).")
     args = pa.parse_args()
 
-    # audio_only branch
     if args.audio_only:
         from audio_encoder import AudioEncoder
         audio_encoder = AudioEncoder(sample_rate=args.audio_sample_rate,
                                      audio_format=args.audio_format)
         full_duration = args.duration is None
         frames, actual_output_fps, mmap_path = extract_frames_from_video(
-            args.input, args.duration, args.fps if args.fps else 9.9546, full_duration, args.dither
+            args.input, args.duration, args.fps if args.fps else 9.9546, full_duration, args.dither,
+            start_time=args.start_time, letterbox=not args.no_letterbox, crop=args.crop,
         )
         frame_count = len(frames)
         audio_duration = frame_count / actual_output_fps
-        audio_data, i_frame_audio_offsets, frame_audio_offsets = audio_encoder.extract_audio_from_video(
-            args.input, audio_duration, frame_count=frame_count, volume_percent=args.volume,
+        _audio_result = audio_encoder.extract_audio_from_video(
+            args.input, audio_duration, start_time=args.start_time,
+            frame_count=frame_count, volume_percent=args.volume,
             temp_dir=str(pathlib.Path(mmap_path).parent) if 'mmap_path' in dir() else None)
+        if _audio_result is None:
+            print("❌ Audio extraction failed: no audio stream found in video.")
+            return
+        audio_data, i_frame_audio_offsets, frame_audio_offsets = _audio_result
         output_base = pathlib.Path(args.out)
         output_base.parent.mkdir(parents=True, exist_ok=True)
         include_dir = pathlib.Path(__file__).parent.parent / "include" / "video"
@@ -148,40 +162,36 @@ def main():
         print(f"✓ Audio files generated: {audio_header_path} / audio_data.bin")
         return
 
-    # Extract frames (saved to disk memmap, not held in RAM)
     full_duration = args.duration is None
     frames, actual_output_fps, mmap_path = extract_frames_from_video(
-        args.input, args.duration, args.fps if args.fps else 9.9546, full_duration, args.dither
+        args.input, args.duration, args.fps if args.fps else 9.9546, full_duration, args.dither,
+        start_time=args.start_time, letterbox=not args.no_letterbox, crop=args.crop,
     )
-    _tmp_dir = str(pathlib.Path(mmap_path).parent)  # register for cleanup on Ctrl+C
+    _tmp_dir = str(pathlib.Path(mmap_path).parent)
 
     if args.fps is not None and args.fps > actual_output_fps:
         print(f"⚠️  Requested FPS ({args.fps:.4f}) > source FPS ({actual_output_fps:.4f}). Using source FPS.")
     used_fps = actual_output_fps
 
-    # Warn if ADPCM is used with a FPS that exceeds the sync-safe limit
-    if args.audio_format == "adpcm" and used_fps > GBA_ADPCM_MAX_FPS + 0.01:
-        print(f"⚠️  ADPCM audio sync is only guaranteed up to {GBA_ADPCM_MAX_FPS} FPS.")
-        print(f"   Current FPS: {used_fps:.4f}. Consider --audio-format pcm or a lower --fps.")
-
-    # Audio
     audio_data = None
     audio_duration = len(frames) / used_fps
     if not args.no_audio:
         from audio_encoder import AudioEncoder
         audio_encoder = AudioEncoder(sample_rate=args.audio_sample_rate,
                                      audio_format=args.audio_format)
-        audio_data, i_frame_audio_offsets, frame_audio_offsets = audio_encoder.extract_audio_from_video(
-            args.input, audio_duration, frame_count=len(frames), volume_percent=args.volume,
+        _audio_result = audio_encoder.extract_audio_from_video(
+            args.input, audio_duration, start_time=args.start_time,
+            frame_count=len(frames), volume_percent=args.volume,
             temp_dir=_tmp_dir)
-        if audio_data is None:
-            print("⚠️  Audio extraction failed, continuing with video only...")
+        if _audio_result is None:
+            print("⚠️  Audio extraction failed (no audio stream?), continuing with video only...")
+            args.no_audio = True
+        else:
+            audio_data, i_frame_audio_offsets, frame_audio_offsets = _audio_result
 
-    # Motion compensation flag
     motion_compensation_enabled = args.motion_compensation and not args.no_motion_compensation
 
     try:
-        # Encode
         encoder = VideoEncoderCore()
         result = encoder.encode_video(
             frames=frames,
@@ -208,7 +218,6 @@ def main():
             all_data, frame_offsets = result
             i_frame_timestamps = None
 
-        # Write audio files
         if audio_data is not None:
             output_base = pathlib.Path(args.out)
             output_base.parent.mkdir(parents=True, exist_ok=True)
@@ -222,7 +231,6 @@ def main():
             audio_encoder.write_audio_bin_files(output_base.parent, audio_data, i_frame_audio_offsets, frame_audio_offsets)
             print(f"✓ Audio files generated: {audio_header_path} / audio_data.bin")
 
-        # Generate decompilation project output/ files.
         from video_encoder_utils import copy_decoproject_output
         project_root  = pathlib.Path(__file__).parent.parent
         video_bin_dir = pathlib.Path(args.out).parent
@@ -249,10 +257,11 @@ def main():
             audio_duration_ms  = _dur_ms,
             audio_data_len     = _alen,
             frame_audio_count  = _fcnt,
+            skip_key           = args.skip_key,
+            no_audio           = args.no_audio,
         )
 
     except KeyboardInterrupt:
-        # Always clean up temp files
         del frames
         _cleanup_temp()
 

@@ -1,38 +1,31 @@
-#!/usr/bin/env python3
+#encoder/video_encoder_stats.py
 
 import statistics
 from collections import defaultdict
 from motion_compensation import motion_stats
 
 class EncodingStats:
-    """Tracks and reports encoding statistics."""
-
     def __init__(self):
-        # Frame counts
         self.total_frames_processed = 0
         self.total_i_frames = 0
-        self.forced_i_frames = 0       # GOP-boundary I-frames
-        self.threshold_i_frames = 0    # I-frames forced by change threshold
+        self.forced_i_frames = 0
+        self.threshold_i_frames = 0
         self.total_p_frames = 0
         
-        # Size stats
         self.total_i_frame_bytes = 0
         self.total_p_frame_bytes = 0
-        self.total_codebook_bytes = 0  # Codebook data in I-frames only
-        self.total_index_bytes = 0     # Index data in I-frames only
+        self.total_codebook_bytes = 0
+        self.total_index_bytes = 0
         self.total_p_overhead_bytes = 0
         
-        # P-frame block update stats
         self.p_frame_updates = []
         self.zone_usage = defaultdict(int)
         
-        # Detail stats
         self.color_block_bytes = 0
         self.detail_block_bytes = 0
         self.color_update_count = 0
         self.detail_update_count = 0
         
-        # Codebook usage stats
         self.small_codebook_updates = 0
         self.medium_codebook_updates = 0
         self.full_codebook_updates = 0
@@ -40,21 +33,17 @@ class EncodingStats:
         self.medium_codebook_bytes = 0
         self.full_codebook_bytes = 0
         
-        # Codebook segment usage
         self.small_segment_usage = defaultdict(int)
         self.medium_segment_usage = defaultdict(int)
         
-        # Codebook efficiency
         self.small_codebook_blocks_per_update = []
         self.medium_codebook_blocks_per_update = []
         self.full_codebook_blocks_per_update = []
         
-        # Block count distribution per update
         self.small_blocks_distribution = {1: 0, 2: 0, 3: 0, 4: 0}
         self.medium_blocks_distribution = {1: 0, 2: 0, 3: 0, 4: 0}
         self.full_blocks_distribution = {1: 0, 2: 0, 3: 0, 4: 0}
         
-        # Motion compensation stats (aggregated from all worker processes)
         self.motion_compensation_stats = None
     
     def add_i_frame(self, size_bytes, is_forced=True, codebook_size=0, index_size=0):
@@ -258,7 +247,6 @@ class EncodingStats:
             print(f"\n💾 Motion data: {data_size['motion_data_bytes']:,} bytes ({data_size['motion_data_bytes']/1024:.1f} KB)")
     
     def merge_stats(self, other_stats):
-        """Merge stats from another EncodingStats instance."""
         self.total_frames_processed += other_stats.total_frames_processed
         self.total_i_frames += other_stats.total_i_frames
         self.forced_i_frames += other_stats.forced_i_frames
@@ -295,7 +283,6 @@ class EncodingStats:
             self.full_blocks_distribution[bc] += other_stats.full_blocks_distribution.get(bc, 0)
     
     def merge_motion_compensation_stats(self, motion_stats_dict):
-        """Merge motion compensation stats from a worker process."""
         if motion_stats_dict is None:
             return
         

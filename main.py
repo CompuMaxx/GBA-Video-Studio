@@ -1,18 +1,79 @@
-#!/usr/bin/env python3
-"""
-GBA Video Encoder - Main entry point
-Converts video files to GBA-compatible format and builds the ROM.
-"""
-
+# main.py
 import sys
-import os
 import subprocess
+import os
+import time
 import argparse
 import signal
 import shutil
+import multiprocessing
 from pathlib import Path
 
-_encoder_proc = None  # global reference for cleanup
+def _no_window():
+    return 0x08000000 if sys.platform == "win32" else 0
+
+if getattr(sys, 'frozen', False):
+    multiprocessing.freeze_support()
+
+if sys.platform == "win32":
+    try:
+        import multiprocessing.popen_spawn_win32 as _psw
+        import _winapi as _wapi
+        import msvcrt as _msvcrt
+        import os as _os
+        from multiprocessing import spawn as _spawn, util as _util, reduction as _red
+        from multiprocessing.popen_spawn_win32 import (
+            WINENV as _WINENV, _path_eq, set_spawning_popen, _close_handles
+        )
+        _CREATE_NO_WINDOW = 0x08000000
+        _orig_Popen = _psw.Popen
+
+        class _NoWindowPopen(_orig_Popen):
+            def __init__(self, process_obj):
+                prep_data = _spawn.get_preparation_data(process_obj._name)
+                rhandle, whandle = _wapi.CreatePipe(None, 0)
+                wfd = _msvcrt.open_osfhandle(whandle, 0)
+                cmd = _spawn.get_command_line(parent_pid=_os.getpid(),
+                                              pipe_handle=rhandle)
+                python_exe = _spawn.get_executable()
+                if _WINENV and _path_eq(python_exe, sys.executable):
+                    cmd[0] = python_exe = sys._base_executable
+                    env = _os.environ.copy()
+                    env["__PYVENV_LAUNCHER__"] = sys.executable
+                else:
+                    env = None
+                cmd = ' '.join('"%s"' % x for x in cmd)
+                import subprocess as _sp
+                _si = _sp.STARTUPINFO()
+                _si.dwFlags = _wapi.STARTF_USESHOWWINDOW
+                _si.wShowWindow = 0
+                with open(wfd, 'wb', closefd=True) as to_child:
+                    try:
+                        hp, ht, pid, tid = _wapi.CreateProcess(
+                            python_exe, cmd,
+                            None, None, False, _CREATE_NO_WINDOW, env, None, _si)
+                        _wapi.CloseHandle(ht)
+                    except:
+                        _wapi.CloseHandle(rhandle)
+                        raise
+                    self.pid = pid
+                    self.returncode = None
+                    self._handle = hp
+                    self.sentinel = int(hp)
+                    self.finalizer = _util.Finalize(self, _close_handles,
+                                                    (self.sentinel, int(rhandle)))
+                    set_spawning_popen(self)
+                    try:
+                        _red.dump(prep_data, to_child)
+                        _red.dump(process_obj, to_child)
+                    finally:
+                        set_spawning_popen(None)
+
+        _psw.Popen = _NoWindowPopen
+    except Exception:
+        pass
+
+_encoder_proc = None
 
 
 def parse_duration(value):
@@ -32,7 +93,6 @@ def parse_duration(value):
     return duration
 
 def _signal_handler(sig, frame):
-    """Handle Ctrl+C — terminate encoder subprocess and clean temp/."""
     global _encoder_proc
     print("\n\n⚠️  Interrupted by user (Ctrl+C)")
     if _encoder_proc and _encoder_proc.poll() is None:
@@ -41,17 +101,15 @@ def _signal_handler(sig, frame):
             _encoder_proc.wait(timeout=5)
         except Exception:
             _encoder_proc.kill()
-    # Clean temp dir
-    tmp_dir = Path(__file__).parent / "temp"
-    if tmp_dir.exists():
-        shutil.rmtree(str(tmp_dir), ignore_errors=True)
-        print(f"🧹 Temp files cleaned up")
+    root = Path(__file__).parent
+    for d in ("temp", "video", "build"):
+        p = root / d
+        if p.exists():
+            shutil.rmtree(str(p), ignore_errors=True)
+    print("🧹 Temp files cleaned up")
     sys.exit(0)
 
-signal.signal(signal.SIGINT, _signal_handler)
-
 def ensure_requirements():
-    """Check if required Python packages are installed."""
     try:
         import cv2
         import numpy
@@ -65,90 +123,106 @@ def ensure_requirements():
         print("Install with: pip install -r requirements.txt")
         sys.exit(1)
 
-def check_devkitpro():
-    """Verify devkitPro is installed and available."""
-    # Check Windows install path first (most reliable)
+def check_devkitpro(silent=False):
     win_gcc = Path("C:/devkitPro/devkitARM/bin/arm-none-eabi-gcc.exe")
     if win_gcc.exists():
-        print("✓ devkitPro toolchain found at C:/devkitPro")
+        if not silent:
+            print("✓ devkitPro toolchain found at C:/devkitPro")
         return True
-    # Fallback: check PATH
     try:
         result = subprocess.run(["arm-none-eabi-gcc", "--version"],
-                               capture_output=True, text=True)
+                               capture_output=True, text=True,
+                               creationflags=_no_window())
         if result.returncode == 0:
-            print("✓ devkitPro toolchain found.")
+            if not silent:
+                print("✓ devkitPro toolchain found.")
             return True
     except FileNotFoundError:
         pass
-    print("❌ devkitPro not found. Please install devkitPro with libgba.")
-    print("Visit: https://devkitpro.org/wiki/Getting_Started")
+    if not silent:
+        print("❌ devkitPro not found. Please install devkitPro with libgba.")
+        print("Visit: https://devkitpro.org/wiki/Getting_Started")
     return False
 
 
-def build_gba():
-    """Run make via devkitPro MSYS2 shell to build the GBA ROM."""
-    print("Building GBA ROM...")
-    project_dir = str(Path(__file__).parent).replace("\\", "/")
+def build_gba(silent=False):
+    if not silent:
+        print("Building GBA ROM...")
+    project_dir_path = Path(__file__).resolve().parent
+    _junction = None
+
+    if sys.platform == "win32" and " " in str(project_dir_path):
+        import tempfile
+        tmp_base = Path(tempfile.gettempdir()) / "GBAVideoBuild"
+        try:
+            if tmp_base.exists():
+                subprocess.run(["cmd", "/c", "rmdir", str(tmp_base)],
+                               capture_output=True)
+            subprocess.run(["cmd", "/c", "mklink", "/J",
+                            str(tmp_base), str(project_dir_path)],
+                           capture_output=True)
+            if tmp_base.exists():
+                project_dir_path = tmp_base
+                _junction = tmp_base
+        except Exception:
+            pass
+    project_dir = str(project_dir_path).replace("\\", "/")
     msys2_shell = Path("C:/devkitPro/msys2/msys2_shell.cmd")
 
-    if msys2_shell.exists():
-        make_cmd = (
-            f"cd '{project_dir}' && "
-            f"export DEVKITPRO=/opt/devkitpro && "
-            f"export DEVKITARM=/opt/devkitpro/devkitARM && "
-            f"make"
-        )
-        cmd = [str(msys2_shell), "-defterm", "-no-start", "-mingw32", "-c", make_cmd]
-    else:
-        print("  (MSYS2 shell not found, trying make directly)")
-        env = os.environ.copy()
-        env["DEVKITPRO"] = "C:/devkitPro"
-        env["DEVKITARM"] = "C:/devkitPro/devkitARM"
-        env["PATH"] = "C:/devkitPro/devkitARM/bin;" + env.get("PATH", "")
-        try:
-            result = subprocess.run(
-                ["make"], check=True, text=True, capture_output=True,
-                env=env, cwd=str(Path(__file__).parent)
+    try:
+        if msys2_shell.exists():
+            make_cmd = (
+                "export DEVKITPRO=/opt/devkitpro && "
+                "export DEVKITARM=/opt/devkitpro/devkitARM && "
+                "cd \"$GBA_PROJECT_DIR\" && "
+                "make"
             )
-            print(result.stdout)
+            cmd = [str(msys2_shell), "-defterm", "-no-start", "-mingw32", "-c", make_cmd]
+            env = os.environ.copy()
+            env["GBA_PROJECT_DIR"] = project_dir
+        else:
+            if not silent:
+                print("  (MSYS2 shell not found, trying make directly)")
+            env = os.environ.copy()
+            env["DEVKITPRO"] = "C:/devkitPro"
+            env["DEVKITARM"] = "C:/devkitPro/devkitARM"
+            env["PATH"] = "C:/devkitPro/devkitARM/bin;" + env.get("PATH", "")
+            cmd = ["make"]
+
+        result = subprocess.run(cmd, check=True, text=True, capture_output=True,
+                               cwd=str(project_dir_path),
+                               env=env,
+                               creationflags=_no_window())
+        if not silent:
+            if result.stdout:
+                print(result.stdout)
             if result.stderr:
                 print("Build warnings:", result.stderr)
-            gba_path = Path(__file__).parent / "GBA_Video.gba"
-            if gba_path.exists():
-                print(f"✓ GBA ROM created: {gba_path.name}")
-                return True
-            print("❌ No .gba file generated.")
-            return False
-        except Exception as e:
-            print(f"❌ Build failed: {e}")
-            return False
-
-    try:
-        result = subprocess.run(cmd, check=True, text=True, capture_output=True,
-                               cwd=str(Path(__file__).parent))
-        if result.stdout:
-            print(result.stdout)
-        if result.stderr:
-            print(result.stderr)
-        gba_path = Path(__file__).parent / "GBA_Video.gba"
+        gba_path = project_dir_path / "GBA_Video.gba"
         if gba_path.exists():
-            print(f"✓ GBA ROM created: {gba_path.name}")
-            return True
-        print("❌ No .gba file generated.")
-        return False
+            if not silent:
+                print(f"✓ GBA ROM created: {gba_path.name}")
+            return True, ""
+        msg = "No .gba file generated."
+        if not silent:
+            print(f"❌ {msg}")
+        return False, msg
     except subprocess.CalledProcessError as e:
-        print(f"❌ Build failed:")
-        if e.stdout: print(e.stdout)
-        if e.stderr: print(e.stderr)
-        return False
+        msg = (e.stderr or e.stdout or str(e))[-800:]
+        if not silent:
+            print(f"❌ Build failed:\n{msg}")
+        return False, msg
+    except Exception as e:
+        if not silent:
+            print(f"❌ Build failed: {e}")
+        return False, str(e)
+    finally:
+        if _junction and _junction.exists():
+            subprocess.run(["cmd", "/c", "rmdir", str(_junction)],
+                           capture_output=True)
 
 
-def encode_video(input_path, output_base="video/video_data", **kwargs):
-    """
-    Encode a video file using the encoder.
-    Returns True on success, False on failure.
-    """
+def encode_video(input_path, output_base="video/video_data", silent=False, cancel_event=None, **kwargs):
     encoder_path = Path(__file__).parent / "encoder" / "video_encoder.py"
     if not encoder_path.exists():
         print(f"❌ Encoder not found at {encoder_path}")
@@ -156,7 +230,6 @@ def encode_video(input_path, output_base="video/video_data", **kwargs):
     
     cmd = [sys.executable, str(encoder_path), str(input_path)]
     
-    # Add optional arguments
     if kwargs.get("fps") is not None:
         cmd.extend(["--fps", str(kwargs["fps"])])
     if kwargs.get("duration") is not None:
@@ -173,8 +246,6 @@ def encode_video(input_path, output_base="video/video_data", **kwargs):
         cmd.append("--dither")
     if kwargs.get("max_workers"):
         cmd.extend(["--max-workers", str(kwargs["max_workers"])])
-    
-    # New advanced arguments
     if kwargs.get("diff_threshold") is not None:
         cmd.extend(["--diff-threshold", str(kwargs["diff_threshold"])])
     if kwargs.get("variance_threshold") is not None:
@@ -202,12 +273,32 @@ def encode_video(input_path, output_base="video/video_data", **kwargs):
 
     cmd.append("--out")
     cmd.append(str(output_base))
-    
-    print(f"Running encoder: {' '.join(cmd)}")
+
+    if not silent:
+        print(f"Running encoder: {' '.join(cmd)}")
     try:
         global _encoder_proc
-        _encoder_proc = subprocess.Popen(cmd, text=True)
-        _encoder_proc.wait()
+        stdout = subprocess.DEVNULL if silent else None
+        stderr = subprocess.DEVNULL if silent else None
+        flags = _no_window() if getattr(sys, 'frozen', False) else 0
+        _encoder_proc = subprocess.Popen(
+            cmd,
+            stdout=stdout,
+            stderr=stderr,
+            encoding='utf-8' if not silent else None,
+            creationflags=flags,
+        )
+        
+        while _encoder_proc.poll() is None:
+            if cancel_event and cancel_event.is_set():
+                _encoder_proc.terminate()
+                try:
+                    _encoder_proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    _encoder_proc.kill()
+                return False
+            time.sleep(0.1)
+
         if _encoder_proc.returncode != 0:
             print(f"❌ Encoder failed with exit code {_encoder_proc.returncode}")
             return False
@@ -222,13 +313,43 @@ def encode_video(input_path, output_base="video/video_data", **kwargs):
         print(f"❌ Encoder error: {e}")
         return False
 
+def _run_encoder_subprocess():
+    sys.argv.remove("--run-encoder")
+
+    if sys.platform == "win32":
+        import subprocess as _sp
+        _orig = _sp.Popen
+        class _NoConsolePopen(_orig):
+            def __init__(self, *args, **kwargs):
+                kwargs["creationflags"] = kwargs.get("creationflags", 0) | 0x08000000
+                super().__init__(*args, **kwargs)
+        _sp.Popen = _NoConsolePopen
+
+    base_dir = Path(sys.executable).parent if getattr(sys, 'frozen', False) else Path(__file__).parent
+    encoder_dir = base_dir / "encoder"
+    if str(encoder_dir) not in sys.path:
+        sys.path.insert(0, str(encoder_dir))
+    if str(base_dir) not in sys.path:
+        sys.path.insert(0, str(base_dir))
+    import video_encoder
+    video_encoder.main()
+
+
 def main():
+    if "--run-encoder" in sys.argv:
+        _run_encoder_subprocess()
+        return
+
+    signal.signal(signal.SIGINT, _signal_handler)
     parser = argparse.ArgumentParser(
         description="Convert video to GBA ROM",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="Default behavior: encode full video at source FPS with dithering and 11025 Hz audio."
     )
-    parser.add_argument("input", help="Input video file (MP4, AVI, etc.)")
+    parser.add_argument("input", nargs="?", default=None,
+                       help="Input video file (MP4, AVI, etc.). Omit to launch the GUI.")
+    parser.add_argument("--gui", action="store_true",
+                       help="Launch the graphical interface")
     parser.add_argument("--duration", type=parse_duration, default=None,
                        help="Seconds to encode, or 'full' to use the entire video. Default: full video")
     parser.add_argument("--fps", type=float, default=None,
@@ -254,8 +375,6 @@ def main():
     parser.add_argument("--max-workers", type=int, default=None,
                        help="Max parallel worker processes (default: CPU count - 1). "
                             "Reduce if you run out of memory.")
-    
-    # Advanced encoding parameters (passed directly to video_encoder.py)
     parser.add_argument("--diff-threshold", type=float, default=2.5,
                        help="Threshold for detecting changed 2x2 blocks (default: 2.5)")
     parser.add_argument("--variance-threshold", type=float, default=10.0,
@@ -263,7 +382,7 @@ def main():
     parser.add_argument("--no-motion-compensation", action="store_true",
                        help="Disable motion compensation (enabled by default)")
     parser.add_argument("--motion-update-threshold", type=int, default=6,
-                       help="Motion compensation update threshold (default: 6)")
+                       help="Max 2x2 sub-blocks to update inside an 8x8 MC candidate block (0-16, default: 6)")
     parser.add_argument("--color-fallback-threshold", type=float, default=10.0,
                        help="Color block fallback distance threshold (default: 10.0)")
     parser.add_argument("--codebook-size", type=int, default=256,
@@ -282,22 +401,23 @@ def main():
                        help="Audio volume percent (default: 100)")
     
     args = parser.parse_args()
-    
-    # Validate input file
+
+    if args.gui or args.input is None:
+        import ui.main as _ui_main
+        sys.exit(_ui_main.main())
+
     input_path = Path(args.input)
     if not input_path.exists():
         print(f"❌ Input file not found: {input_path}")
         sys.exit(1)
     
-    print(f"GBA Video Encoder")
+    print(f"GBA Video Studio")
     print(f"Input: {input_path.name}")
     print(f"Output base: {args.output}")
     print("-" * 50)
     
-    # Step 1: Check dependencies
     ensure_requirements()
     
-    # Step 2: Encode video
     print("\n[1/3] Encoding video...")
     encode_args = {
         "duration": args.duration,
@@ -326,21 +446,29 @@ def main():
     if not encode_video(input_path, args.output, **encode_args):
         sys.exit(1)
     
-    # Step 3: Check if devkitPro is available for building
     if not args.skip_build:
         print("\n[2/3] Checking build environment...")
         if not check_devkitpro():
             print("⚠️  Skipping ROM build. Install devkitPro to compile.")
             sys.exit(0)
         
-        # Step 4: Build GBA ROM
         print("\n[3/3] Building GBA ROM...")
-        if not build_gba():
+        ok, err = build_gba()
+        if not ok:
+            if err:
+                print(f"❌ Build error: {err}")
             sys.exit(1)
     
     print("\n✅ Done!")
     if not args.skip_build:
         print("The .gba file is ready to run on a GBA emulator or flash cartridge.")
+
+    root = Path(__file__).parent
+    for d in ("temp", "video", "build"):
+        p = root / d
+        if p.exists():
+            shutil.rmtree(str(p), ignore_errors=True)
+    print("🧹 Intermediate files cleaned up")
 
 if __name__ == "__main__":
     main()

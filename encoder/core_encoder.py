@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#encoder/core_encoder.py
 
 import numpy as np
 import struct
@@ -13,36 +13,31 @@ from motion_compensation import (
     encode_motion_compensation_data, DEFAULT_UPDATE_THRESHOLD
 )
 
-# Constants
 WIDTH, HEIGHT = 240, 160
-DEFAULT_UNIFIED_CODEBOOK_SIZE = 256    # Unified codebook size
-EFFECTIVE_UNIFIED_CODEBOOK_SIZE = 254  # Effective codebook size (0xFF reserved)
+DEFAULT_UNIFIED_CODEBOOK_SIZE = 256
+EFFECTIVE_UNIFIED_CODEBOOK_SIZE = 254
 
-# Special marker
 COLOR_BLOCK_MARKER = 0xFF
 
 Y_COEFF  = np.array([0.28571429,  0.57142857,  0.14285714])
 CB_COEFF = np.array([-0.14285714, -0.28571429,  0.42857143])
 CR_COEFF = np.array([ 0.35714286, -0.28571429, -0.07142857])
 BLOCK_W, BLOCK_H = 2, 2
-BYTES_PER_BLOCK  = 12  # 4Y + 4Cb + 4Cr (YUV444)
+BYTES_PER_BLOCK  = 12
 
-# Zone constants
-ZONE_HEIGHT_PIXELS = 16       # Zone height in pixels
-ZONE_HEIGHT_BIG_BLOCKS = ZONE_HEIGHT_PIXELS // (BLOCK_H * 2)  # 4x4 macroblock rows per zone
+ZONE_HEIGHT_PIXELS = 16
+ZONE_HEIGHT_BIG_BLOCKS = ZONE_HEIGHT_PIXELS // (BLOCK_H * 2)
 
-MINI_CODEBOOK_SIZE = 16    # Small codebook segment size
-MEDIUM_CODEBOOK_SIZE = 64  # Medium codebook segment size
-DEFAULT_ENABLED_SEGMENTS_BITMAP = 0xFFFF        # Enable first 16 small segments by default
-DEFAULT_ENABLED_MEDIUM_SEGMENTS_BITMAP = 0x0F   # Enable first 4 medium segments by default
+MINI_CODEBOOK_SIZE = 16
+MEDIUM_CODEBOOK_SIZE = 64
+DEFAULT_ENABLED_SEGMENTS_BITMAP = 0xFFFF
+DEFAULT_ENABLED_MEDIUM_SEGMENTS_BITMAP = 0x0F
 
-# Frame type identifiers
-FRAME_TYPE_I = 0x00  # I-frame (keyframe)
-FRAME_TYPE_P = 0x01  # P-frame (delta frame)
+FRAME_TYPE_I = 0x00
+FRAME_TYPE_P = 0x01
 
-@njit
+@njit(cache=True)
 def clip_value(value, min_val, max_val):
-    """Numba-compatible clip function."""
     if value < min_val:
         return min_val
     elif value > max_val:
@@ -50,9 +45,8 @@ def clip_value(value, min_val, max_val):
     else:
         return value
 
-@njit
+@njit(cache=True)
 def pack_yuv444_frame_numba(bgr_frame):
-    """Numba-accelerated full-frame YUV444 conversion."""
     blocks_h = HEIGHT // BLOCK_H
     blocks_w = WIDTH // BLOCK_W
     
@@ -60,11 +54,9 @@ def pack_yuv444_frame_numba(bgr_frame):
     
     for by in range(blocks_h):
         for bx in range(blocks_w):
-            # Extract 2x2 block pixels
             y_start = by * BLOCK_H
             x_start = bx * BLOCK_W
             
-            # BGR to YUV conversion for 2x2 block (YUV444)
             idx = 0
             for dy in range(BLOCK_H):
                 for dx in range(BLOCK_W):
@@ -77,10 +69,8 @@ def pack_yuv444_frame_numba(bgr_frame):
                         cb = r * (-0.14285714) + g * (-0.28571429) + b * 0.42857143
                         cr = r * 0.35714286 + g * (-0.28571429) + b * (-0.07142857)
                         
-                        # Store Y value
                         block_array[by, bx, idx] = np.uint8(clip_value(y, 0.0, 255.0))
                         
-                        # Store Cb and Cr (+128 to convert to uint8, same range as Y)
                         cb_uint8 = np.uint8(clip_value(cb + 128.0, 0.0, 255.0))
                         cr_uint8 = np.uint8(clip_value(cr + 128.0, 0.0, 255.0))
                         
@@ -92,12 +82,10 @@ def pack_yuv444_frame_numba(bgr_frame):
     return block_array
 
 def pack_yuv444_frame(frame_bgr: np.ndarray) -> np.ndarray:
-    """Wrapper for Numba-accelerated full-frame YUV444 conversion."""
     return pack_yuv444_frame_numba(frame_bgr)
 
-@njit
+@njit(cache=True)
 def calculate_block_variance_numba(y_values):
-    """Numba-accelerated variance calculation."""
     mean_val = np.mean(y_values)
     variance = 0.0
     for val in y_values:
@@ -106,15 +94,12 @@ def calculate_block_variance_numba(y_values):
     return variance / len(y_values)
 
 def calculate_2x2_block_variance(block: np.ndarray) -> float:
-    """Compute variance of a single 2x2 block to detect flat regions (YUV444 format)."""
     y_values = block[:4].astype(np.float64)  # First 4 bytes are Y values
     return calculate_block_variance_numba(y_values)
 
 def calculate_color_block_distance(color_block: np.ndarray, codebook_entry: np.ndarray) -> float:
-    """Compute distance between a color block and a codebook entry (YUV444 format)."""
     color_block_float = color_block.astype(np.float32)
     codebook_float = codebook_entry.astype(np.float32)
-    # UV bias (+128) cancels in the difference: (U-128)-(U'-128) = U-U'
     diff = color_block_float - codebook_float
     distance = np.sum(diff * diff) / 4
     return distance
@@ -125,7 +110,7 @@ def classify_4x4_blocks_unified_numba(blocks, variance_threshold=5.0):
     big_blocks_h = blocks_h // 2
     big_blocks_w = blocks_w // 2
     all_blocks = []
-    block_types_list = []  # list of (big_by, big_bx, type, indices)
+    block_types_list = []
     for big_by in range(big_blocks_h):
         for big_bx in range(big_blocks_w):
             blocks_4x4 = []
@@ -139,7 +124,6 @@ def classify_4x4_blocks_unified_numba(blocks, variance_threshold=5.0):
                         blocks_4x4.append(np.zeros(BYTES_PER_BLOCK, dtype=np.uint8))
             all_2x2_blocks_are_uniform = True
             for block in blocks_4x4:
-                # YUV444: first 4 bytes are Y; manual float cast avoids numba .astype() issues
                 y0 = float(block[0])
                 y1 = float(block[1])
                 y2 = float(block[2])
@@ -161,7 +145,7 @@ def classify_4x4_blocks_unified_numba(blocks, variance_threshold=5.0):
                         cr_values[i] += (float(block[8 + j]))
                     cb_values[i] /= 4.0
                     cr_values[i] /= 4.0
-                    cb_values[i] -= 128.0  # convert back to signed
+                    cb_values[i] -= 128.0
                     cr_values[i] -= 128.0
 
                 downsampled_block[:4] = y_values
@@ -175,18 +159,17 @@ def classify_4x4_blocks_unified_numba(blocks, variance_threshold=5.0):
 
                 block_idx = len(all_blocks)
                 all_blocks.append(downsampled_block)
-                block_types_list.append((big_by, big_bx, 0, [block_idx]))  # 0=color
+                block_types_list.append((big_by, big_bx, 0, [block_idx]))
             else:
                 block_indices = []
                 for block in blocks_4x4:
                     block_idx = len(all_blocks)
                     all_blocks.append(block)
                     block_indices.append(block_idx)
-                block_types_list.append((big_by, big_bx, 1, block_indices))  # 1=detail
+                block_types_list.append((big_by, big_bx, 1, block_indices))
     return all_blocks, block_types_list
 
 def classify_4x4_blocks_unified(blocks: np.ndarray, variance_threshold: float = 5.0) -> tuple:
-    """Classify 4x4 macroblocks as flat color blocks or detail (texture) blocks."""
     all_blocks, block_types_list = classify_4x4_blocks_unified_numba(blocks, variance_threshold)
     block_types = {}
     for big_by, big_bx, typ, indices in block_types_list:
@@ -197,7 +180,6 @@ def classify_4x4_blocks_unified(blocks: np.ndarray, variance_threshold: float = 
     return all_blocks, block_types
 
 def generate_codebook(blocks_data: np.ndarray, codebook_size: int, max_iter: int = 100) -> tuple:
-    """Generate a codebook using K-Means clustering."""
     if len(blocks_data) == 0:
         return np.zeros((codebook_size, BYTES_PER_BLOCK), dtype=np.uint8), 0
 
@@ -207,7 +189,6 @@ def generate_codebook(blocks_data: np.ndarray, codebook_size: int, max_iter: int
     effective_size = min(len(blocks_data), codebook_size)
 
     if len(blocks_data) <= codebook_size:
-        # Deduplicate when data fits in the codebook to avoid repeated entries.
         blocks_as_tuples = [tuple(block) for block in blocks_data]
         unique_tuples = list(set(blocks_as_tuples))
         unique_blocks = np.array(unique_tuples, dtype=np.uint8)
@@ -234,7 +215,6 @@ def generate_codebook(blocks_data: np.ndarray, codebook_size: int, max_iter: int
 
 def generate_unified_codebook(all_blocks: list, codebook_size: int = DEFAULT_UNIFIED_CODEBOOK_SIZE,
                              kmeans_max_iter: int = 100) -> np.ndarray:
-    """Generate unified codebook, reserving 0xFF as a special marker."""
     if all_blocks:
         blocks_array = np.array(all_blocks)
         effective_size = min(codebook_size - 1, EFFECTIVE_UNIFIED_CODEBOOK_SIZE)
@@ -242,7 +222,6 @@ def generate_unified_codebook(all_blocks: list, codebook_size: int = DEFAULT_UNI
 
         full_codebook = np.zeros((codebook_size, BYTES_PER_BLOCK), dtype=np.uint8)
         full_codebook[:effective_size] = codebook[:effective_size]
-        # Index 0xFF is reserved as COLOR_BLOCK_MARKER — copy last valid entry as placeholder.
         if effective_size > 0:
             full_codebook[255] = full_codebook[effective_size - 1]
     else:
@@ -250,9 +229,8 @@ def generate_unified_codebook(all_blocks: list, codebook_size: int = DEFAULT_UNI
 
     return full_codebook
 
-@njit
+@njit(cache=True)
 def quantize_blocks_distance_numba(blocks_for_clustering, codebook_for_clustering):
-    """Numba-accelerated block quantization distance calculation (YUV444 format)."""
     n_blocks = blocks_for_clustering.shape[0]
     n_codebook = codebook_for_clustering.shape[0]
     indices = np.zeros(n_blocks, dtype=np.uint8)
@@ -276,11 +254,9 @@ def quantize_blocks_distance_numba(blocks_for_clustering, codebook_for_clusterin
     return indices
 
 def quantize_blocks_unified(blocks_data: np.ndarray, codebook: np.ndarray) -> np.ndarray:
-    """Quantize blocks using the unified codebook (avoids producing 0xFF)."""
     if len(blocks_data) == 0:
         return np.array([], dtype=np.uint8)
 
-    # Only use first 254 entries — 0xFF is reserved as COLOR_BLOCK_MARKER.
     effective_codebook = codebook[:EFFECTIVE_UNIFIED_CODEBOOK_SIZE]
 
     blocks_for_clustering = convert_blocks_for_clustering(blocks_data)
@@ -290,7 +266,6 @@ def quantize_blocks_unified(blocks_data: np.ndarray, codebook: np.ndarray) -> np
     return indices
 
 def quantize_blocks_unified_segmented(blocks_data: np.ndarray, codebook: np.ndarray) -> tuple:
-    """Quantize blocks using segmented codebook. Returns (segment_indices, within_segment_indices)."""
     if len(blocks_data) == 0:
         return np.array([], dtype=np.uint8), np.array([], dtype=np.uint8)
 
@@ -305,7 +280,6 @@ def quantize_blocks_unified_segmented(blocks_data: np.ndarray, codebook: np.ndar
     return segment_indices, within_segment_indices
 
 def quantize_blocks_unified_medium(blocks_data: np.ndarray, codebook: np.ndarray) -> tuple:
-    """Quantize blocks using medium codebook. Returns (segment_indices, within_segment_indices)."""
     if len(blocks_data) == 0:
         return np.array([], dtype=np.uint8), np.array([], dtype=np.uint8)
 
@@ -318,7 +292,6 @@ def quantize_blocks_unified_medium(blocks_data: np.ndarray, codebook: np.ndarray
     segment_indices = indices // MEDIUM_CODEBOOK_SIZE
     within_segment_indices = indices % MEDIUM_CODEBOOK_SIZE
 
-    # Clamp last-segment indices that exceed the actual segment size.
     last_segment = (max_medium_items - 1) // MEDIUM_CODEBOOK_SIZE
     last_segment_size = max_medium_items - last_segment * MEDIUM_CODEBOOK_SIZE
     mask = (segment_indices == last_segment) & (within_segment_indices >= last_segment_size)
@@ -326,14 +299,13 @@ def quantize_blocks_unified_medium(blocks_data: np.ndarray, codebook: np.ndarray
 
     return segment_indices, within_segment_indices
 
-@njit
+@njit(cache=True)
 def compute_2x2_block_differences_numba(current_flat, prev_flat, blocks_h, blocks_w):
-    """Numba-accelerated 2x2 block difference calculation (YUV444, Y channel only, MSE)."""
     block_diffs = np.zeros((blocks_h, blocks_w), dtype=np.float64)
 
     for i in range(blocks_h * blocks_w):
         y_diff_sum = 0.0
-        for j in range(4):  # Y channel only (first 4 bytes)
+        for j in range(4):
             current_val = float(current_flat[i, j])
             prev_val = float(prev_flat[i, j])
             diff = current_val - prev_val
@@ -342,9 +314,8 @@ def compute_2x2_block_differences_numba(current_flat, prev_flat, blocks_h, block
 
     return block_diffs
 
-@njit
+@njit(cache=True)
 def identify_updated_blocks_numba(block_diffs, diff_threshold, blocks_h, blocks_w):
-    """Numba-accelerated identification of macroblocks needing update."""
     big_blocks_h = blocks_h // 2
     big_blocks_w = blocks_w // 2
     updated_positions = []
@@ -371,7 +342,6 @@ def identify_updated_blocks_numba(block_diffs, diff_threshold, blocks_h, blocks_
 
 def identify_updated_big_blocks(current_blocks: np.ndarray, prev_blocks: np.ndarray,
                                diff_threshold: float) -> set:
-    """Identify 4x4 macroblocks that need updating — Numba-accelerated."""
     if prev_blocks is None or current_blocks.shape != prev_blocks.shape:
         blocks_h, blocks_w = current_blocks.shape[:2]
         big_blocks_h = blocks_h // 2
@@ -387,22 +357,18 @@ def identify_updated_big_blocks(current_blocks: np.ndarray, prev_blocks: np.ndar
     return set(updated_list)
 
 def convert_blocks_for_clustering(blocks_data: np.ndarray) -> np.ndarray:
-    """Convert block data to float32 format for clustering (YUV444)."""
     if len(blocks_data) == 0:
         return blocks_data.astype(np.float32)
     if blocks_data.ndim > 2:
         blocks_data = blocks_data.reshape(-1, BYTES_PER_BLOCK)
-    # UV-128 bias cancels in distance computation — no need to subtract here.
     return blocks_data.astype(np.float32)
 
 
 def convert_codebook_from_clustering(codebook_float: np.ndarray) -> np.ndarray:
-    """Convert clustering result back to uint8 block format (YUV444)."""
     return np.clip(codebook_float.round(), 0, 255).astype(np.uint8)
 
 def encode_i_frame_unified(blocks: np.ndarray, unified_codebook: np.ndarray,
                           block_types: dict, color_fallback_threshold: float = 50.0) -> bytes:
-    """Encode an I-frame using the unified codebook."""
     data = bytearray()
     data.append(FRAME_TYPE_I)
 
@@ -440,7 +406,6 @@ def encode_i_frame_unified(blocks: np.ndarray, unified_codebook: np.ndarray,
                                     blocks_4x4.append(blocks[by, bx])
 
                         avg_block = np.mean(blocks_4x4, axis=0).round().astype(np.uint8)
-                        # Average UV channels in signed domain (uint8 stores value+128).
                         for i in range(4, BYTES_PER_BLOCK):
                             avg_val = np.mean([(b[i].astype(np.float32)) for b in blocks_4x4]) - 128.0
                             avg_block[i] = np.clip(avg_val + 128.0, 0, 255).astype(np.uint8)
@@ -450,7 +415,6 @@ def encode_i_frame_unified(blocks: np.ndarray, unified_codebook: np.ndarray,
                         color_distance = calculate_color_block_distance(avg_block, best_codebook_entry)
 
                         if color_distance > color_fallback_threshold:
-                            # Fall back to texture block: emit 4 separate codebook indices.
                             for sub_by in range(2):
                                 for sub_bx in range(2):
                                     by = big_by * 2 + sub_by
@@ -462,7 +426,6 @@ def encode_i_frame_unified(blocks: np.ndarray, unified_codebook: np.ndarray,
                                     else:
                                         data.append(0)
                         else:
-                            # Color block: 0xFF marker + single codebook index.
                             data.append(COLOR_BLOCK_MARKER)
                             data.append(unified_idx)
                     else:
@@ -487,7 +450,6 @@ def encode_p_frame_unified(current_blocks: np.ndarray, prev_blocks: np.ndarray,
                           color_fallback_threshold: float = 50.0,
                           motion_compensation_enabled: bool = True,
                           motion_update_threshold: int = DEFAULT_UPDATE_THRESHOLD) -> tuple:
-    """Encode a P-frame (unified codebook, 3-tier segment encoding, motion compensation)."""
     enabled_segments_bitmap = np.uint16(enabled_segments_bitmap)
     enabled_medium_segments_bitmap = np.uint8(enabled_medium_segments_bitmap)
 
@@ -501,7 +463,6 @@ def encode_p_frame_unified(current_blocks: np.ndarray, prev_blocks: np.ndarray,
     if total_blocks == 0:
         return b'', True, 0, 0, 0, 0, 0, 0, 0, 0, 0, set(), set(), [], [], []
 
-    # Phase 1: motion compensation detection and application.
     motion_candidates = {}
     motion_compensated_blocks = prev_blocks
 
@@ -514,7 +475,6 @@ def encode_p_frame_unified(current_blocks: np.ndarray, prev_blocks: np.ndarray,
                 current_blocks, prev_blocks, motion_candidates
             )
 
-    # Phase 2: block difference against the motion-compensated reference frame.
     current_flat = current_blocks.reshape(-1, BYTES_PER_BLOCK)
     compensated_flat = motion_compensated_blocks.reshape(-1, BYTES_PER_BLOCK)
     block_diffs = compute_2x2_block_differences_numba(current_flat, compensated_flat, blocks_h, blocks_w)
@@ -578,7 +538,6 @@ def encode_p_frame_unified(current_blocks: np.ndarray, prev_blocks: np.ndarray,
                     color_distance = calculate_color_block_distance(avg_block, best_codebook_entry)
 
                     if color_distance > color_fallback_threshold:
-                        # Distance too large — fall back to texture block encoding.
                         update_info = {
                             'zone_relative_idx': zone_relative_idx,
                             'subblock_needs_update': subblock_needs_update,
@@ -694,7 +653,6 @@ def encode_p_frame_unified(current_blocks: np.ndarray, prev_blocks: np.ndarray,
     data.extend(struct.pack('<H', detail_zone_bitmap))
     data.extend(struct.pack('<H', color_zone_bitmap))
     
-    # Encode per-zone texture block updates (bitmap+bitstream format).
     for zone_idx in range(zones_count):
         if detail_zone_bitmap & (1 << zone_idx):
             detail_updates = zone_detail_updates[zone_idx]
@@ -901,7 +859,6 @@ def encode_p_frame_unified(current_blocks: np.ndarray, prev_blocks: np.ndarray,
             else:
                 data.append(0)
     
-    # Encode per-zone color block updates.
     for zone_idx in range(zones_count):
         if color_zone_bitmap & (1 << zone_idx):
             color_updates = zone_color_updates[zone_idx]
@@ -914,16 +871,14 @@ def encode_p_frame_unified(current_blocks: np.ndarray, prev_blocks: np.ndarray,
     return bytes(data), False, used_zones, total_color_updates, total_detail_updates, small_updates, medium_updates, full_updates, small_bytes, medium_bytes, full_bytes, small_segments, medium_segments, small_blocks_per_update, medium_blocks_per_update, full_blocks_per_update
 
 def convert_yuv444_codebook_to_yuv420(yuv444_codebook: np.ndarray) -> np.ndarray:
-    """Convert a YUV444 codebook (12 bytes/entry) to YUV420 output format (6 bytes/entry)."""
     codebook_size = yuv444_codebook.shape[0]
     yuv420_codebook = np.zeros((codebook_size, 6), dtype=np.uint8)
 
     for i in range(codebook_size):
         yuv444_entry = yuv444_codebook[i]
 
-        yuv420_codebook[i, 0:4] = yuv444_entry[0:4]  # Y unchanged
+        yuv420_codebook[i, 0:4] = yuv444_entry[0:4]
 
-        # Average the 4 Cb samples (stored as uint8 = value+128) → signed s8.
         cb_values = yuv444_entry[4:8].astype(np.float32)
         cb_mean = np.mean(cb_values) - 128.0
         yuv420_codebook[i, 4] = np.clip(cb_mean, -128.0, 127.0).astype(np.int8).view(np.uint8)
@@ -937,9 +892,6 @@ def convert_yuv444_codebook_to_yuv420(yuv444_codebook: np.ndarray) -> np.ndarray
 @njit(cache=True, fastmath=True)
 def accumulate_unchanged_blocks_numba(current_blocks_flat: np.ndarray, prev_blocks_flat: np.ndarray,
                                     block_diffs: np.ndarray, diff_threshold: float) -> None:
-    """Copy unchanged blocks from previous frame into current frame (Numba-accelerated).
-    Modifies current_blocks_flat in-place.
-    """
     total_blocks = block_diffs.size
     
     for i in range(total_blocks):
@@ -949,15 +901,11 @@ def accumulate_unchanged_blocks_numba(current_blocks_flat: np.ndarray, prev_bloc
 
 def accumulate_unchanged_blocks(current_blocks: np.ndarray, prev_blocks: np.ndarray,
                               diff_threshold: float) -> np.ndarray:
-    """Copy unchanged blocks from previous frame to avoid gradual ghosting artifacts.
-    Returns a copy of current_blocks with unchanged blocks replaced by prev_blocks values.
-    """
     if prev_blocks is None or current_blocks.shape != prev_blocks.shape:
         return current_blocks.copy()
     
     blocks_h, blocks_w = current_blocks.shape[:2]
     
-    # Create a copy to avoid modifying the original
     accumulated_blocks = current_blocks.copy()
     
     current_flat = current_blocks.reshape(-1, BYTES_PER_BLOCK)

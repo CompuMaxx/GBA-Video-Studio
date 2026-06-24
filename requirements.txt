@@ -1,10 +1,19 @@
+# Hybrid Qt support - automatic backend selection based on Python version
+# For Python 3.10+ (recommended)
+PySide6>=6.0.0; python_version >= '3.10'
+
+# For Python 3.8/3.9 (legacy support)
+PySide2>=5.15.0,<6.0.0; python_version < '3.10'
+
 # Python dependencies for GBA Video Encoder
+# Common dependencies
 opencv-python>=4.5.0
 numpy>=1.20.0
 numba>=0.55.0
 scipy>=1.7.0
 scikit-learn>=1.0.0
 pydub>=0.25.0
+Pillow>=8.0.0
 
 # Optional: for better performance
 llvmlite>=0.38.0

@@ -1,52 +1,40 @@
-#!/usr/bin/env python3
+#encoder/motion_compensation.py
 
 import numpy as np
 from numba import jit, njit
 from typing import List, Tuple, Dict
 from collections import defaultdict
 
-# Motion compensation constants
 SCREEN_WIDTH = 240
 SCREEN_HEIGHT = 160
 BLOCK_8X8_SIZE = 8
 BLOCK_2X2_SIZE = 2
 
-# 8x8 block counts: 30x20
-BLOCKS_8X8_WIDTH = SCREEN_WIDTH // BLOCK_8X8_SIZE   # 30
-BLOCKS_8X8_HEIGHT = SCREEN_HEIGHT // BLOCK_8X8_SIZE  # 20
+BLOCKS_8X8_WIDTH = SCREEN_WIDTH // BLOCK_8X8_SIZE
+BLOCKS_8X8_HEIGHT = SCREEN_HEIGHT // BLOCK_8X8_SIZE
 
-# Zone config: each zone contains 30x8 8x8 blocks
-BLOCKS_8X8_PER_ZONE_ROW = BLOCKS_8X8_WIDTH       # 30
-BLOCKS_8X8_PER_ZONE_HEIGHT = 8                    # 8 rows of 8x8 blocks
-BLOCKS_8X8_PER_ZONE = BLOCKS_8X8_PER_ZONE_ROW * BLOCKS_8X8_PER_ZONE_HEIGHT  # 240
-TOTAL_ZONES = (BLOCKS_8X8_HEIGHT + BLOCKS_8X8_PER_ZONE_HEIGHT - 1) // BLOCKS_8X8_PER_ZONE_HEIGHT  # 3
+BLOCKS_8X8_PER_ZONE_ROW = BLOCKS_8X8_WIDTH
+BLOCKS_8X8_PER_ZONE_HEIGHT = 8
+BLOCKS_8X8_PER_ZONE = BLOCKS_8X8_PER_ZONE_ROW * BLOCKS_8X8_PER_ZONE_HEIGHT
+TOTAL_ZONES = (BLOCKS_8X8_HEIGHT + BLOCKS_8X8_PER_ZONE_HEIGHT - 1) // BLOCKS_8X8_PER_ZONE_HEIGHT
 
-# Motion vector range: ±7 pixels
 MOTION_RANGE = 7
 
-# Loss function parameters
 DEFAULT_UPDATE_THRESHOLD = 6
-DEFAULT_MIN_IMPROVEMENT_THRESHOLD = 2  # Minimum block reduction required to accept motion compensation
+DEFAULT_MIN_IMPROVEMENT_THRESHOLD = 2
 
-@njit
+@njit(cache=True)
 def encode_motion_vector(dx: int, dy: int) -> int:
-    """
-    Encode motion vector as u8.
-    dx, dy: ±7 pixel range
-    Returns: high nibble = dy+7, low nibble = dx+7
-    """
     return ((dy + MOTION_RANGE) << 4) | (dx + MOTION_RANGE)
 
-@njit
+@njit(cache=True)
 def decode_motion_vector(encoded: int) -> Tuple[int, int]:
-    """Decode motion vector. Returns (dx, dy)."""
     dx = (encoded & 0x0F) - MOTION_RANGE
     dy = ((encoded >> 4) & 0x0F) - MOTION_RANGE
     return dx, dy
 
-@njit
+@njit(cache=True)
 def get_8x8_block_zone_info(block_8x8_idx: int) -> Tuple[int, int]:
-    """Get zone info for an 8x8 block. Returns (zone_idx, zone_relative_idx)."""
     block_row = block_8x8_idx // BLOCKS_8X8_WIDTH
     block_col = block_8x8_idx % BLOCKS_8X8_WIDTH
     
@@ -56,17 +44,13 @@ def get_8x8_block_zone_info(block_8x8_idx: int) -> Tuple[int, int]:
     
     return zone_idx, zone_relative_idx
 
-@njit
+@njit(cache=True)
 def calculate_mse_8x8_blocks(current_blocks: np.ndarray, prev_blocks: np.ndarray,
                               cur_start_y: int, cur_start_x: int,
                               ref_start_y: int, ref_start_x: int) -> float:
-    """
-    Compute MSE between two 8x8 block regions using Y channel of YUV444.
-    """
     mse = 0.0
     blocks_h, blocks_w = current_blocks.shape[:2]
     
-    # 8x8 pixels = 4x4 2x2 blocks
     for dy in range(4):
         for dx in range(4):
             cur_y = cur_start_y + dy
@@ -77,10 +61,10 @@ def calculate_mse_8x8_blocks(current_blocks: np.ndarray, prev_blocks: np.ndarray
             if (cur_y >= blocks_h or cur_x >= blocks_w or
                 ref_y >= blocks_h or ref_x >= blocks_w or
                 ref_y < 0 or ref_x < 0):
-                mse += 10000.0  # Large penalty for out-of-bounds
+                mse += 10000.0
                 continue
             
-            for i in range(4):  # Y channel: 4 pixels per 2x2 block
+            for i in range(4):
                 cur_val = float(current_blocks[cur_y, cur_x, i])
                 ref_val = float(prev_blocks[ref_y, ref_x, i])
                 diff = cur_val - ref_val
@@ -88,15 +72,13 @@ def calculate_mse_8x8_blocks(current_blocks: np.ndarray, prev_blocks: np.ndarray
     
     return mse / 16.0
 
-@njit
+@njit(cache=True)
 def count_updated_2x2_blocks_after_motion(current_blocks: np.ndarray, prev_blocks: np.ndarray,
                                           cur_start_y: int, cur_start_x: int,
                                           dx: int, dy: int, diff_threshold: float) -> int:
-    """Count 2x2 blocks still needing update after applying motion compensation."""
     updated_count = 0
     blocks_h, blocks_w = current_blocks.shape[:2]
     
-    # Convert pixel motion vector to 2x2 block coordinates
     ref_start_y = cur_start_y + dy // 2
     ref_start_x = cur_start_x + dx // 2
     
@@ -122,11 +104,10 @@ def count_updated_2x2_blocks_after_motion(current_blocks: np.ndarray, prev_block
     
     return updated_count
 
-@njit
+@njit(cache=True)
 def count_updated_2x2_blocks_no_motion(current_blocks: np.ndarray, prev_blocks: np.ndarray,
                                         cur_start_y: int, cur_start_x: int,
                                         diff_threshold: float) -> int:
-    """Count 2x2 blocks needing update without motion compensation."""
     updated_count = 0
     blocks_h, blocks_w = current_blocks.shape[:2]
     
@@ -148,45 +129,39 @@ def count_updated_2x2_blocks_no_motion(current_blocks: np.ndarray, prev_blocks: 
     
     return updated_count
 
-@njit
+@njit(cache=True)
 def diamond_search_iteration(current_blocks: np.ndarray, prev_blocks: np.ndarray,
                               cur_start_y: int, cur_start_x: int,
-                              best_mv: Tuple[int, int], diamond_pattern: List[Tuple[int, int]],
+                              best_mv: Tuple[int, int], diamond_pattern: np.ndarray,
                               best_mse: float) -> Tuple[Tuple[int, int], float, bool]:
-    """
-    Perform one diamond search iteration.
-    Returns (new best motion vector, new best MSE, whether improved).
-    """
     current_best_mv = (0, 0)
     current_best_mse = best_mse
     have_update = False
-    
-    for dx, dy in diamond_pattern:
+
+    for i in range(diamond_pattern.shape[0]):
+        dx = diamond_pattern[i, 0]
+        dy = diamond_pattern[i, 1]
         new_dx = best_mv[0] + dx
         new_dy = best_mv[1] + dy
-        
+
         if abs(new_dx) <= MOTION_RANGE and abs(new_dy) <= MOTION_RANGE:
             ref_start_y = cur_start_y + new_dy
             ref_start_x = cur_start_x + new_dx
-            
+
             mse = calculate_mse_8x8_blocks(current_blocks, prev_blocks,
                                            cur_start_y, cur_start_x,
                                            ref_start_y, ref_start_x)
-            
+
             if mse < current_best_mse:
                 current_best_mse = mse
                 current_best_mv = (new_dx, new_dy)
                 have_update = True
-    
+
     return current_best_mv, current_best_mse, have_update
 
 def hierarchical_diamond_search(current_blocks: np.ndarray, prev_blocks: np.ndarray,
                                  block_8x8_y: int, block_8x8_x: int,
                                  diff_threshold: float) -> Tuple[Tuple[int, int], float, int, int]:
-    """
-    Hierarchical diamond search for motion estimation.
-    Returns (best motion vector (dx, dy), MSE, updates after motion, updates without motion).
-    """
     cur_start_y = block_8x8_y * 4
     cur_start_x = block_8x8_x * 4
     
@@ -196,9 +171,8 @@ def hierarchical_diamond_search(current_blocks: np.ndarray, prev_blocks: np.ndar
     
     best_mv = (0, 0)
     best_mse = float('inf')
-    
-    # Layer 1: large diamond (step 4)
-    large_diamond = [(0,0), (0, 4), (4, 0), (0, -4), (-4, 0), (2, 2), (2, -2), (-2, 2), (-2, -2)]
+
+    large_diamond = np.array([(0,0), (0,4), (4,0), (0,-4), (-4,0), (2,2), (2,-2), (-2,2), (-2,-2)], dtype=np.int64)
     best_mv, best_mse, _ = diamond_search_iteration(current_blocks, prev_blocks,
                                                     cur_start_y, cur_start_x,
                                                     best_mv, large_diamond, best_mse)
@@ -210,8 +184,7 @@ def hierarchical_diamond_search(current_blocks: np.ndarray, prev_blocks: np.ndar
             break
         best_mv, best_mse = new_mv, new_mse
 
-    # Layer 2: medium diamond (step 2)
-    medium_diamond = [(0, 2), (2, 0), (0, -2), (-2, 0), (1, 1), (1, -1), (-1, 1), (-1, -1)]
+    medium_diamond = np.array([(0,2), (2,0), (0,-2), (-2,0), (1,1), (1,-1), (-1,1), (-1,-1)], dtype=np.int64)
     while True:
         new_mv, new_mse, have_update = diamond_search_iteration(current_blocks, prev_blocks,
                                                                 cur_start_y, cur_start_x,
@@ -219,9 +192,8 @@ def hierarchical_diamond_search(current_blocks: np.ndarray, prev_blocks: np.ndar
         if not have_update:
             break
         best_mv, best_mse = new_mv, new_mse
-    
-    # Layer 3: small diamond (step 1)
-    small_diamond = [(0, 1), (1, 0), (0, -1), (-1, 0), (1, 1), (1, -1), (-1, 1), (-1, -1)]
+
+    small_diamond = np.array([(0,1), (1,0), (0,-1), (-1,0), (1,1), (1,-1), (-1,1), (-1,-1)], dtype=np.int64)
     while True:
         new_mv, new_mse, have_update = diamond_search_iteration(current_blocks, prev_blocks,
                                                                 cur_start_y, cur_start_x,
@@ -241,11 +213,6 @@ def detect_motion_compensation_candidates(current_blocks: np.ndarray, prev_block
                                           diff_threshold: float,
                                           update_threshold: int = DEFAULT_UPDATE_THRESHOLD,
                                           min_improvement_threshold: int = DEFAULT_MIN_IMPROVEMENT_THRESHOLD) -> Dict:
-    """
-    Detect 8x8 blocks suitable for motion compensation.
-    Only accepts compensation when it significantly reduces the number of blocks to update.
-    Returns motion candidates organized by zone.
-    """
     motion_candidates = {}
     total_8x8_blocks = BLOCKS_8X8_WIDTH * BLOCKS_8X8_HEIGHT
     
@@ -262,7 +229,6 @@ def detect_motion_compensation_candidates(current_blocks: np.ndarray, prev_block
             current_blocks, prev_blocks, cur_start_y, cur_start_x, diff_threshold
         )
         
-        # Early exit: block is already good enough, skip motion search
         if no_motion_updates < min_improvement_threshold:
             early_skip_count += 1
             continue
@@ -305,10 +271,6 @@ def detect_motion_compensation_candidates(current_blocks: np.ndarray, prev_block
 
 def apply_motion_compensation_to_blocks(current_blocks: np.ndarray, prev_blocks: np.ndarray,
                                         motion_candidates: Dict) -> np.ndarray:
-    """
-    Apply motion compensation to block data, producing a new reference frame.
-    Starts from prev_blocks and applies motion vectors to generate A' frame.
-    """
     compensated_blocks = prev_blocks.copy()
     
     for zone_idx, candidates in motion_candidates.items():
@@ -337,10 +299,6 @@ def apply_motion_compensation_to_blocks(current_blocks: np.ndarray, prev_blocks:
     return compensated_blocks
 
 def merge_consecutive_motion_blocks(candidates: List[Dict]) -> List[Dict]:
-    """
-    Merge consecutive 8x8 blocks with the same motion vector within a zone row.
-    Returns list of merged strips: {'zone_relative_idx', 'motion_vector', 'count'}.
-    """
     if not candidates:
         return []
     
@@ -396,10 +354,6 @@ def merge_consecutive_motion_blocks(candidates: List[Dict]) -> List[Dict]:
     return merged_strips
 
 def encode_motion_compensation_data(motion_candidates: Dict) -> bytes:
-    """
-    Encode motion compensation data.
-    Format: zone_bitmap + per-zone data (strips of u8 offset + u8 motion_vector + u8 count).
-    """
     data = bytearray()
     
     zone_bitmap = 0
@@ -441,8 +395,6 @@ def encode_motion_compensation_data(motion_candidates: Dict) -> bytes:
     return motion_data
 
 class MotionCompensationStats:
-    """Tracks motion compensation statistics across all frames."""
-    
     def __init__(self):
         self.reset()
     
@@ -550,10 +502,9 @@ class MotionCompensationStats:
             }
         }
 
-# Global stats instance
 motion_stats = MotionCompensationStats()
 
-@njit
+@njit(cache=True)
 def calculate_2x2_block_difference_unified(current_block: np.ndarray, prev_block: np.ndarray) -> float:
     """
     Unified 2x2 block difference function, consistent with core_encoder.

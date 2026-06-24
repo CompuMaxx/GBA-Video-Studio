@@ -170,6 +170,7 @@ clean:
 	@echo clean ...
 	@rm -fr $(BUILD) $(TARGET).elf $(TARGET).gba
 	@rm -f video/*.*
+	@rm -f temp/*.*
 	@rm -f include/video/audio_data.h \
 	       include/video/video_data.h
 	@rm -fr output/

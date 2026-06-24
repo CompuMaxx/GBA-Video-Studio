@@ -1,0 +1,11 @@
+Version: 1.0.0
+Date: June 24th, 2026
+
+Official Discord Server: https://discord.gg/wsFFExCWFu
+
+Please report any issues on GitHub: [https://github.com/CompuMaxx/GBA-Video-Studio/issues](https://github.com/CompuMaxx/GBA-Video-Studio/issues)
+
+---
+
+## [1.0.0] - 2026-06-24
+- Initial stable release.

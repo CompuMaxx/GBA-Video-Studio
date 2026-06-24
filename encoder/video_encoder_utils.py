@@ -1,10 +1,13 @@
-#!/usr/bin/env python3
+#encoder/video_encoder.py
 
 from typing import Optional
 import pathlib
 import struct
 import subprocess
 import os
+import sys
+
+_CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 
 # ---------------------------------------------------------------------------
 # GBA-native FPS values (tested and supported set).
@@ -20,41 +23,21 @@ GBA_NATIVE_FPS = {
     7: 5.9727,
 }
 
-# Maximum supported FPS (hardware-tested limit with CpuFastCopy).
-GBA_MAX_FPS = 14.9319
-
-# Alias kept for backward compatibility with ADPCM-related checks.
-GBA_ADPCM_MAX_FPS = 14.9319
-
 def nearest_gba_fps(fps: float) -> float:
-    """Return the GBA-native FPS closest to the requested value."""
     return min(GBA_NATIVE_FPS.values(), key=lambda x: abs(x - fps))
 
 def nearest_gba_audio_rate(rate: int) -> int:
-    """Return the nearest valid GBA audio sample rate (PCM)."""
-    # For ADPCM, snapping is handled by AudioEncoder using the nice-rate table.
     return min(GBA_NATIVE_FPS.values(), key=lambda x: abs(x - rate))
 
 
 def _compute_lookup_table_bins() -> dict:
-    """
-    Compute the four lookup table binary payloads (mirrors VideoDecoder_init logic).
-    Returns a dict: {filename_stem: bytes}  — written to video/*.bin by the encoder.
-
-    clip_lookup_table   : 2048 x u8   — YUV->RGB5 clip+shift, center at index 1024
-    big_block_offsets   : 2400 x u16  — pixel offset per 4x4 big block (240x160 @ bw=2 bh=2)
-    zone_block_offsets  :  240 x u16  — pixel offset per zone big-block
-    zone_motion_offsets :  240 x u16  — pixel offset per 8x8 motion block
-    """
     W, H, bw, bh, DW, ms, bpr = 240, 160, 2, 2, 240, 8, 30
 
-    # clip table
     ct = bytearray()
     for i in range(-1024, 1024):
         v = 0 if i <= 0 else (255 if i >= 255 else i)
         ct.append((v >> 3) & 0xFF)
 
-    # big block offsets
     bbo = bytearray()
     bpr_v = W // (bw * 2)
     bpc_v = H // (bh * 2)
@@ -62,14 +45,12 @@ def _compute_lookup_table_bins() -> dict:
         bx = idx % bpr_v;  by = idx // bpr_v
         bbo += struct.pack("<H", by * bh * 2 * DW + bx * bw * 2)
 
-    # zone block offsets
     zbo = bytearray()
     zbw = W // (bw * 2)
     for idx in range(W):
         bx = idx % zbw;  by = idx // zbw
         zbo += struct.pack("<H", by * bh * 2 * DW + bx * bw * 2)
 
-    # zone motion offsets
     zmo = bytearray()
     for idx in range(DW):
         row = idx // bpr;  col = idx % bpr
@@ -84,11 +65,6 @@ def _compute_lookup_table_bins() -> dict:
 
 
 def write_lookup_table_bins(video_dir: pathlib.Path) -> dict:
-    """
-    Write the four lookup table .bin files into video_dir.
-    Returns the same dict as _compute_lookup_table_bins() for reuse.
-    Called by write_header so both operations happen together.
-    """
     bins = _compute_lookup_table_bins()
     video_dir.mkdir(parents=True, exist_ok=True)
     for stem, data in bins.items():
@@ -98,19 +74,10 @@ def write_lookup_table_bins(video_dir: pathlib.Path) -> dict:
 
 def write_header(path_h: pathlib.Path, frame_cnt: int, total_bytes: int,
                  codebook_size: int, output_fps: float):
-    """
-    Write include/video/video_data.h and the four lookup-table .bin files.
-
-    The .bin files go into the sibling video/ directory next to the encoder
-    output (same folder that Makefile's DATA := video scans with bin2o).
-    The header contains only #define constants and extern declarations —
-    no C arrays — keeping it clean and human-readable.
-    """
     guard = "VIDEO_DATA_H"
-    DECODER_BYTES_PER_BLOCK = 6  # YUV420: 4Y + 1Cb + 1Cr
+    DECODER_BYTES_PER_BLOCK = 6
 
-    # Write the four .bin files alongside the video data
-    video_dir = path_h.parent.parent.parent / "video"  # include/video/ -> project root -> video/
+    video_dir = path_h.parent.parent.parent / "video"
     bins = write_lookup_table_bins(video_dir)
 
     n_big  = len(bins["big_block_offsets"])  // 2
@@ -199,28 +166,11 @@ def _write_int32_bin(path: pathlib.Path, values: list):
 
 
 def write_source(path_bin: pathlib.Path, data: bytes, frame_offsets: list):
-    """Generate binary files for video data."""
     _write_binary(path_bin, data)
     offsets_path = path_bin.with_name("frame_offsets.bin")
     _write_int32_bin(offsets_path, frame_offsets)
-    # Note: do NOT generate a C TU with INCBIN here — the Makefile already
-    # converts .bin files into object files (bin2o). Creating a separate
-    # `src/binary_data.c` defines the same symbols and causes multiple-definition
-    # linker errors. Keep generation limited to writing the .bin files only.
 
-
-# ---------------------------------------------------------------------------
-# Standalone entry point: regenerate video_data.h + lookup .bin files without
-# re-encoding the video. Useful when the files were accidentally deleted.
-# Usage: python -m encoder.video_encoder_utils  (from the project root)
-#        python encoder/video_encoder_utils.py
-# ---------------------------------------------------------------------------
 def _regen_standalone():
-    """
-    Read VIDEO_FRAME_COUNT / VIDEO_TOTAL_BYTES / VIDEO_FPS / UNIFIED_CODEBOOK_SIZE
-    from the existing video_data.h, recompute the lookup tables and rewrite both
-    the header and the four .bin files. No heavy dependencies required.
-    """
     import re as _re
 
     root = pathlib.Path(__file__).parent.parent
@@ -258,18 +208,17 @@ if __name__ == "__main__":
 
 
 def _get_video_info(video_path: str) -> tuple:
-    """Return (src_fps, width, height, duration_seconds) using ffprobe."""
     try:
         result = subprocess.run(
             ["ffprobe", "-v", "error", "-select_streams", "v:0",
              "-show_entries", "stream=width,height,r_frame_rate,duration",
              "-of", "csv=p=0", video_path],
-            capture_output=True, text=True, check=True
+            capture_output=True, text=True, check=True,
+            creationflags=_CREATE_NO_WINDOW
         )
         parts = result.stdout.strip().split(",")
         w = int(parts[0])
         h = int(parts[1])
-        # r_frame_rate is "num/den"
         num, den = parts[2].split("/")
         fps = float(num) / float(den)
         dur = float(parts[3]) if len(parts) > 3 else 0.0
@@ -279,20 +228,13 @@ def _get_video_info(video_path: str) -> tuple:
 
 
 def _compute_letterbox_crop(src_w: int, src_h: int, dst_w: int = 240, dst_h: int = 160) -> dict:
-    """
-    Compute ffmpeg vf filter string to fit src into dst while preserving aspect ratio.
-    Adds black bars (letterbox/pillarbox) as needed.
-    Returns dict with 'vf' key containing the filter string.
-    """
     src_ratio = src_w / src_h
     dst_ratio = dst_w / dst_h
 
     if abs(src_ratio - dst_ratio) < 0.01:
-        # Same ratio — just scale
         return {"vf": f"scale={dst_w}:{dst_h}"}
 
     if src_ratio > dst_ratio:
-        # Wider than target — letterbox (black bars top/bottom)
         scaled_w = dst_w
         scaled_h = int(dst_w / src_ratio)
         if scaled_h % 2 != 0:
@@ -300,7 +242,6 @@ def _compute_letterbox_crop(src_w: int, src_h: int, dst_w: int = 240, dst_h: int
         pad_y = (dst_h - scaled_h) // 2
         vf = f"scale={scaled_w}:{scaled_h},pad={dst_w}:{dst_h}:0:{pad_y}:black"
     else:
-        # Taller than target — pillarbox (black bars left/right)
         scaled_h = dst_h
         scaled_w = int(dst_h * src_ratio)
         if scaled_w % 2 != 0:
@@ -313,27 +254,51 @@ def _compute_letterbox_crop(src_w: int, src_h: int, dst_w: int = 240, dst_h: int
 
 def _transcode_to_temp(video_path: str, target_fps: float, duration: Optional[float],
                        full_duration: bool, tmp_dir: pathlib.Path,
-                       src_w: int, src_h: int) -> str:
-    """
-    Use ffmpeg to pre-transcode the video to exact target FPS and 240x160
-    with letterboxing. Returns path to the temp video file.
-    """
+                       src_w: int, src_h: int,
+                       start_time: float = 0.0,
+                       letterbox: bool = True,
+                       crop: Optional[str] = None) -> str:
     tmp_video = str(tmp_dir / "input_resampled.mp4")
-    lb = _compute_letterbox_crop(src_w, src_h)
-    vf = lb["vf"]
 
-    cmd = ["ffmpeg", "-y", "-i", video_path]
-    if not full_duration and duration > 0:
-        cmd.extend(["-t", str(duration)])
+    vf_parts = []
+
+    if crop:
+        try:
+            cx, cy, cw, ch = [int(v.strip()) for v in crop.split(",")]
+            vf_parts.append(f"crop={cw}:{ch}:{cx}:{cy}")
+            src_w, src_h = cw, ch
+        except (ValueError, TypeError):
+            pass
+
+    if letterbox:
+        lb = _compute_letterbox_crop(src_w, src_h)
+        vf_parts.append(lb["vf"])
+    else:
+        vf_parts.append("scale=240:160")
+
+    vf_parts.append(f"fps={target_fps:.6f}")
+
+    vf = ",".join(vf_parts)
+
+    cmd = ["ffmpeg", "-y"]
+    if start_time and start_time > 0:
+        cmd.extend(["-ss", f"{start_time:.6f}"])
+    cmd.extend(["-i", video_path])
+    if not full_duration and duration is not None and duration > 0:
+        cmd.extend(["-t", f"{duration:.6f}"])
     cmd.extend([
-        "-vf", f"{vf},fps={target_fps:.6f}",
+        "-vf", vf,
         "-c:v", "libx264", "-preset", "ultrafast", "-crf", "18",
-        "-an",  # no audio in temp video
+        "-an",
         tmp_video
     ])
 
-    print(f"  Pre-transcoding to {target_fps:.4f} fps, 240×160 (letterboxed)...")
-    result = subprocess.run(cmd, capture_output=True, text=True)
+    label = f"{target_fps:.4f} fps, 240×160 ({'letterbox' if letterbox else 'stretch'})"
+    if crop:
+        label = f"crop({crop}) → {label}"
+    print(f"  Pre-transcoding to {label}...")
+    result = subprocess.run(cmd, capture_output=True, text=True,
+                            creationflags=_CREATE_NO_WINDOW)
     if result.returncode != 0:
         print(f"  ⚠️  ffmpeg transcode failed: {result.stderr[-500:]}")
         return None
@@ -341,29 +306,17 @@ def _transcode_to_temp(video_path: str, target_fps: float, duration: Optional[fl
 
 
 def extract_frames_from_video(video_path: str, duration: Optional[float], fps,
-                               full_duration: bool = False, dither: bool = False):
-    """
-    Extract frames from a video file.
-
-    - duration: seconds to encode, or None for full video.
-    - fps: target FPS. If None, uses nearest GBA-native FPS to source FPS.
-           If a float/int, snaps to nearest GBA-native FPS.
-    - Pre-transcodes via ffmpeg to exact GBA-native FPS before frame extraction
-      to ensure perfect frame timing and audio sync.
-    - Applies letterboxing to preserve aspect ratio.
-    - Saves frames to a memmap on disk to avoid RAM accumulation.
-
-    Returns (frames_mmap, actual_fps, mmap_path_str)
-    """
+                               full_duration: bool = False, dither: bool = False,
+                               start_time: float = 0.0,
+                               letterbox: bool = True,
+                               crop: Optional[str] = None):
     import cv2
     import numpy as np
     from core_encoder import pack_yuv444_frame
     from dither_opt import apply_dither_optimized
 
-    # --- Get source video info ---
     src_fps, src_w, src_h, src_dur = _get_video_info(video_path)
     if src_fps is None:
-        # Fallback: open with OpenCV
         cap_probe = cv2.VideoCapture(video_path)
         src_fps = cap_probe.get(cv2.CAP_PROP_FPS) or 24.0
         src_w   = int(cap_probe.get(cv2.CAP_PROP_FRAME_WIDTH))
@@ -371,7 +324,6 @@ def extract_frames_from_video(video_path: str, duration: Optional[float], fps,
         src_dur = cap_probe.get(cv2.CAP_PROP_FRAME_COUNT) / src_fps
         cap_probe.release()
 
-    # --- Snap to nearest GBA-native FPS ---
     if fps is None:
         target_fps = nearest_gba_fps(src_fps)
     else:
@@ -380,7 +332,6 @@ def extract_frames_from_video(video_path: str, duration: Optional[float], fps,
     print(f"Source: {src_fps:.4f} fps, {src_w}×{src_h}")
     print(f"Target: {target_fps:.4f} fps (GBA-native), 240×160")
 
-    # --- Setup temp dir ---
     script_dir = pathlib.Path(__file__).parent.parent
     tmp_dir = script_dir / "temp"
     if tmp_dir.exists():
@@ -389,15 +340,15 @@ def extract_frames_from_video(video_path: str, duration: Optional[float], fps,
         print("🧹 Cleaned previous temp files")
     tmp_dir.mkdir(exist_ok=True)
 
-    # --- Pre-transcode to exact GBA FPS + letterbox ---
     tmp_video = _transcode_to_temp(video_path, target_fps, duration,
-                                   full_duration, tmp_dir, src_w, src_h)
+                                   full_duration, tmp_dir, src_w, src_h,
+                                   start_time=start_time,
+                                   letterbox=letterbox,
+                                   crop=crop)
     if tmp_video is None:
-        # Fallback: use original video
         tmp_video = video_path
         print("  ⚠️  Using original video without pre-transcoding")
 
-    # --- Open transcoded video ---
     cap = cv2.VideoCapture(tmp_video)
     if not cap.isOpened():
         raise SystemExit(f"❌ Cannot open transcoded video: {tmp_video}")
@@ -405,17 +356,16 @@ def extract_frames_from_video(video_path: str, duration: Optional[float], fps,
     actual_fps = cap.get(cv2.CAP_PROP_FPS) or target_fps
     total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
 
-    if full_duration:
+    if full_duration or duration is None:
         grab_max = total_frames
-        print(f"Encoding full video: {total_frames} frames, {total_frames/actual_fps:.2f}s")
+        print(f"Encoding full video: {total_frames} frames at {actual_fps:.4f} fps ({total_frames/actual_fps:.2f}s)")
     else:
-        grab_max = min(total_frames, int(duration * actual_fps))
-        print(f"Encoding {duration}s: {grab_max} frames")
+        grab_max = total_frames
+        print(f"Encoding {duration:.3f}s: {grab_max} frames at {actual_fps:.4f} fps")
 
     if dither:
         print("🎨 Dithering enabled (serpentine Floyd-Steinberg)")
 
-    # --- Allocate memmap ---
     mmap_path = tmp_dir / "frames.mmap"
     BLOCKS_H, BLOCKS_W, BPB = 80, 120, 12
     expected = max(1, grab_max)
@@ -423,13 +373,12 @@ def extract_frames_from_video(video_path: str, duration: Optional[float], fps,
                      shape=(expected, BLOCKS_H, BLOCKS_W, BPB))
 
     frame_count = 0
-    print("Extracting frames...")
+    print("Extracting frames...", flush=True)
 
     for idx in range(grab_max):
         ret, frm = cap.read()
         if not ret:
             break
-        # Video is already 240×160 from ffmpeg, but ensure size
         if frm.shape[1] != 240 or frm.shape[0] != 160:
             frm = cv2.resize(frm, (240, 160), cv2.INTER_AREA)
         frm = cv2.GaussianBlur(frm, (3, 3), 0.41)
@@ -457,9 +406,45 @@ def extract_frames_from_video(video_path: str, duration: Optional[float], fps,
     frames_mmap = np.memmap(str(mmap_path), dtype=np.uint8, mode='r',
                             shape=(frame_count, BLOCKS_H, BLOCKS_W, BPB))
 
-    print(f"Total frames extracted: {frame_count}  ({frame_count/target_fps:.2f}s @ {target_fps:.4f} fps)")
+    print(f"Total frames extracted: {frame_count}  ({frame_count/target_fps:.2f}s @ {target_fps:.4f} fps)", flush=True)
     print(f"Frames saved to: {mmap_path}")
     return frames_mmap, target_fps, str(mmap_path)
+
+
+_GBA_BUTTON_BITMASKS = {
+    "A":      0x0001,
+    "B":      0x0002,
+    "Select": 0x0004,
+    "Start":  0x0008,
+    "R":      0x0010,
+    "L":      0x0020,
+}
+
+_GBA_BUTTON_NAMES = {
+    0x0001: "A_BUTTON",
+    0x0002: "B_BUTTON",
+    0x0004: "SELECT_BUTTON",
+    0x0008: "START_BUTTON",
+    0x0010: "R_BUTTON",
+    0x0020: "L_BUTTON",
+}
+
+
+def buttons_to_skip_key(button_list: list) -> int:
+    mask = 0
+    for name in (button_list or []):
+        mask |= _GBA_BUTTON_BITMASKS.get(name, 0)
+    return mask
+
+
+def skip_key_to_c_expr(mask: int) -> str:
+    if mask == 0:
+        return "0  /* skip disabled */"
+    parts = [name for bit, name in sorted(_GBA_BUTTON_NAMES.items()) if mask & bit]
+    expr = " | ".join(parts)
+    if len(parts) > 1:
+        return f"({expr})"
+    return expr
 
 
 def write_decoproject_header(
@@ -475,23 +460,23 @@ def write_decoproject_header(
     audio_duration_ms: int = 0,
     audio_data_len: int = 0,
     frame_audio_count: int = 0,
+    skip_key: int = 0x0001,
+    no_audio: bool = False,
 ):
-    """
-    Write output/include/video.h for pret decompilation project integration
-    (pret decompilation projects and derivatives).
-
-    Unified header: generated video parameters (VIDEO_-prefixed to avoid
-    clashing with the project's own defines) + public player API declarations.
-    """
     guard   = "GUARD_VIDEO_H"
-    fmt_val = 0 if audio_format == "pcm" else 1
+    if no_audio:
+        fmt_val = 2
+    elif audio_format == "adpcm":
+        fmt_val = 1
+    else:
+        fmt_val = 0
     fps_raw = int(round(output_fps * 10000))
 
     lines = []
     lines.append(f"#ifndef {guard}")
     lines.append(f"#define {guard}")
     lines.append("")
-    lines.append("// Generated by GBA Video Encoder — do not edit manually.")
+    lines.append("// Generated by GBA Video Studio — do not edit manually.")
     lines.append("// Re-run the encoder to regenerate.")
     lines.append("")
     lines.append('#include "global.h"')
@@ -525,23 +510,25 @@ def write_decoproject_header(
     lines.append("// ---------------------------------------------------------------------------")
     lines.append("// Audio parameters")
     lines.append("// ---------------------------------------------------------------------------")
-    lines.append(f"#define VIDEO_AUDIO_FORMAT       {fmt_val}  // 0=PCM 8-bit, 1=ADPCM 4-bit")
-    lines.append(f"#define VIDEO_SAMPLE_RATE        {sample_rate}")
-    if fmt_val == 1:
-        lines.append(f"#define VIDEO_ADPCM_TIMER_RELOAD {adpcm_timer_reload}")
-        lines.append(f"#define VIDEO_ADPCM_SPF          {adpcm_spf}  // samples per frame")
-    lines.append(f"#define VIDEO_AUDIO_DURATION_MS  {audio_duration_ms}")
-    lines.append(f"#define VIDEO_AUDIO_DATA_LEN     {audio_data_len}")
-    if frame_audio_count > 0:
-        lines.append(f"#define VIDEO_FRAME_AUDIO_COUNT  {frame_audio_count}")
+    lines.append(f"#define VIDEO_AUDIO_FORMAT       {fmt_val}  // 0=PCM 8-bit, 1=ADPCM 4-bit, 2=no audio")
+    if not no_audio:
+        lines.append(f"#define VIDEO_SAMPLE_RATE        {sample_rate}")
+        if fmt_val == 1:
+            lines.append(f"#define VIDEO_ADPCM_TIMER_RELOAD {adpcm_timer_reload}")
+            lines.append(f"#define VIDEO_ADPCM_SPF          {adpcm_spf}  // samples per frame")
+        lines.append(f"#define VIDEO_AUDIO_DURATION_MS  {audio_duration_ms}")
+        lines.append(f"#define VIDEO_AUDIO_DATA_LEN     {audio_data_len}")
+        if frame_audio_count > 0:
+            lines.append(f"#define VIDEO_FRAME_AUDIO_COUNT  {frame_audio_count}")
     lines.append("")
     lines.append("// ---------------------------------------------------------------------------")
-    lines.append("// Skip key — press this button during playback to interrupt the video.")
-    lines.append("// Uses GBA button bitmasks (A_BUTTON, B_BUTTON, START_BUTTON, etc.)")
-    lines.append("// Set to 0 to disable skipping entirely.")
+    lines.append("// Skip key — press this button (or combination) during playback to skip.")
+    lines.append("// Uses GBA button bitmasks. Set to 0 to disable skipping.")
+    lines.append("// Override before including this header: #define VIDEO_SKIP_KEY  B_BUTTON")
     lines.append("// ---------------------------------------------------------------------------")
     lines.append("#ifndef VIDEO_SKIP_KEY")
-    lines.append("#define VIDEO_SKIP_KEY  A_BUTTON  /* default: A button skips the video */")
+    skip_expr = skip_key_to_c_expr(skip_key)
+    lines.append(f"#define VIDEO_SKIP_KEY  {skip_expr}")
     lines.append("#endif")
     lines.append("")
     lines.append("// ---------------------------------------------------------------------------")
@@ -582,16 +569,9 @@ def copy_decoproject_output(
     audio_duration_ms: int = 0,
     audio_data_len: int = 0,
     frame_audio_count: int = 0,
+    skip_key: int = 0x0001,
+    no_audio: bool = False,
 ):
-    """
-    Generate all files for decompilation project integration into output/.
-    Compatible with pret decompilation projects and other GBA homebrew.
-
-    output/
-      graphics/video/  ← copy of all .bin files
-      include/video.h  ← generated header with VIDEO_-prefixed constants + API
-      src/video.c      ← static player task (copied from output/src/ source)
-    """
     import shutil
 
     out_root    = project_root / "output"
@@ -603,7 +583,6 @@ def copy_decoproject_output(
     out_include.mkdir(parents=True, exist_ok=True)
     out_src.mkdir(parents=True, exist_ok=True)
 
-    # Copy all .bin files from the video data directory
     bins_to_copy = [
         "video_data.bin",
         "frame_offsets.bin",
@@ -620,7 +599,6 @@ def copy_decoproject_output(
         if src.exists():
             shutil.copy2(str(src), str(out_gfx / name))
 
-    # Also copy lookup table bins from the project's video/ directory
     lookup_bins = [
         "clip_lookup_table.bin",
         "big_block_offsets.bin",
@@ -632,7 +610,6 @@ def copy_decoproject_output(
         if src.exists():
             shutil.copy2(str(src), str(out_gfx / name))
 
-    # Generate video.h (unified: parameters + public API)
     write_decoproject_header(
         path_h            = out_include / "video.h",
         frame_cnt         = frame_cnt,
@@ -646,20 +623,37 @@ def copy_decoproject_output(
         audio_duration_ms = audio_duration_ms,
         audio_data_len    = audio_data_len,
         frame_audio_count = frame_audio_count,
+        skip_key          = skip_key,
+        no_audio          = no_audio,
     )
 
-    # Copy static files from encoder/ — video.c and the integration guide.
-    # Both live in encoder/ as permanent repo files and are deployed to
-    # output/ on every encode run so output/ can be safely deleted.
-    encoder_dir = pathlib.Path(__file__).parent
-    for src_name, dst in [
-        ("video.c",                      out_src  / "video.c"),
-        ("VIDEO_PLAYER_INTEGRATION.md",  out_root / "VIDEO_PLAYER_INTEGRATION.md"),
+    if no_audio:
+        stub_content = (
+            "#ifndef AUDIO_DATA_H\n#define AUDIO_DATA_H\n\n"
+            "// No audio — generated stub.\n"
+            "#define AUDIO_FORMAT 2\n"
+            "#define audio_data_len 0\n"
+            "#define SAMPLE_RATE 0\n"
+            "#define AUDIO_BYTES_PER_SECOND 0\n"
+            "#define ADPCM_TIMER_RELOAD 0\n"
+            "#define ADPCM_SAMPLES_PER_FRAME 0\n"
+            "#define AUDIO_DURATION_MS 0\n"
+            "#define I_FRAME_AUDIO_OFFSET_COUNT 0\n"
+            "\n#endif // AUDIO_DATA_H\n"
+        )
+        for dest_dir in (include_video_dir, out_include):
+            dest_dir.mkdir(parents=True, exist_ok=True)
+            (dest_dir / "audio_data.h").write_text(stub_content, encoding="utf-8")
+
+    encoder_dir  = pathlib.Path(__file__).parent
+    project_root = encoder_dir.parent
+    for src_file, dst in [
+        (encoder_dir  / "video.c",       out_src  / "video.c"),
+        (project_root / "INTEGRATION.md", out_root / "INTEGRATION.md"),
     ]:
-        src_file = encoder_dir / src_name
         if src_file.exists():
             shutil.copy2(str(src_file), str(dst))
         else:
-            print(f"⚠  encoder/{src_name} not found — skipping.")
+            print(f"⚠  {src_file.name} not found — skipping.")
 
     print(f"✓ decompilation project output: {out_root}")

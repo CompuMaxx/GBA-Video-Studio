@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#encoder/video_encoder_core.py
 
 import numpy as np
 import pathlib
@@ -16,15 +16,12 @@ from video_encoder_stats import EncodingStats
 from video_encoder_utils import write_header, write_source
 from motion_compensation import motion_stats
 
-# Module-level function required for multiprocessing spawn pickling.
 def _worker_init_ignore_sigint():
-    """Top-level worker initializer — must be module-level for spawn pickling."""
     import signal as _signal
     _signal.signal(_signal.SIGINT, _signal.SIG_IGN)
 
 
 def sort_single_gop_worker(args):
-    """Batch GOP sorting worker function for multiprocessing."""
     gop_batch, frames, i_frame_interval, diff_threshold = args
     results = []
     for gop_start, gop_data in gop_batch:
@@ -74,12 +71,6 @@ def sort_single_gop_worker(args):
 
 
 def sort_single_gop_worker_sliced(args):
-    """
-    Batch GOP sorting worker — receives only the frame slice relevant to this batch.
-    adjusted_batch: list of (relative_gop_start, gop_data)
-    frames_slice: frames[first_frame:last_frame]
-    first_frame: absolute offset of the slice start (used to restore absolute gop_start)
-    """
     adjusted_batch, frames_slice, i_frame_interval, diff_threshold, first_frame = args
     results = []
     for rel_gop_start, gop_data in adjusted_batch:
@@ -129,7 +120,6 @@ def sort_single_gop_worker_sliced(args):
     return results
 
 class SimpleStats:
-    """Simplified stats structure for inter-process transfer."""
     def __init__(self):
         self.total_frames = 0
         self.i_frames = 0
@@ -158,8 +148,6 @@ class SimpleStats:
         self.motion_stats_dict = None
 
 def encode_frame_chunk_worker(args):
-    """Frame encoding chunk worker function for multiprocessing.
-    Loads codebooks from disk pkl files — one load per GOP, cached within the worker."""
     import pickle as _pickle
     import os as _os
 
@@ -168,7 +156,6 @@ def encode_frame_chunk_worker(args):
      enabled_medium_segments_bitmap, codebook_size, color_fallback_threshold,
      motion_compensation_enabled, motion_update_threshold, progress_queue) = args
 
-    # Load frames from memmap reference if needed
     if isinstance(frames_chunk_or_ref, tuple) and len(frames_chunk_or_ref) == 5:
         mmap_path, shape, dtype_str, slice_start, slice_end = frames_chunk_or_ref
         _mmap = np.memmap(mmap_path, dtype=np.dtype(dtype_str), mode='r', shape=shape)
@@ -184,7 +171,6 @@ def encode_frame_chunk_worker(args):
     prev_frame = None
     local_stats = SimpleStats()
 
-    # Cache: avoid reloading the same GOP pkl on every frame
     _cached_gop_start = None
     _cached_codebook = None
     _cached_block_types_map = {}
@@ -198,7 +184,6 @@ def encode_frame_chunk_worker(args):
 
         gop_start = (frame_idx // i_frame_interval) * i_frame_interval
 
-        # Load GOP codebook from disk only when GOP changes
         if gop_start != _cached_gop_start:
             gop_path = gop_codebooks_chunk.get(gop_start)
             if gop_path and _os.path.exists(gop_path):
@@ -290,7 +275,6 @@ def encode_frame_chunk_worker(args):
         else:
             prev_frame = accumulated_frame.copy() if accumulated_frame.size > 0 else None
 
-        # Report one tick of progress to main process
         if progress_queue is not None:
             try:
                 progress_queue.put_nowait(1)
@@ -300,8 +284,6 @@ def encode_frame_chunk_worker(args):
     return encoded_frames, frame_offsets, start_idx, local_stats
 
 class VideoEncoderCore:
-    """Core video encoder class."""
-    
     def __init__(self):
         self.encoding_stats = EncodingStats()
     
@@ -310,18 +292,16 @@ class VideoEncoderCore:
                     codebook_size=256, kmeans_max_iter=200, i_frame_weight=3, max_workers=None,
                     enabled_segments_bitmap=0xFFFF, enabled_medium_segments_bitmap=0x0F,
                     fps=30.0, motion_compensation_enabled=True, motion_update_threshold=8):
-        """Main video encoding pipeline — 3 phases with a single persistent worker pool."""
         from gop_processor import generate_gop_unified_codebooks
 
         if max_workers is None:
-            max_workers = mp.cpu_count()  # use all cores
+            max_workers = mp.cpu_count()
 
         num_frames = len(frames)
-        print(f"Codebook: {codebook_size} entries  |  Workers: {max_workers}  |  Frames: {num_frames}")
+        print(f"Codebook: {codebook_size} entries  |  Workers: {max_workers}  |  Frames: {num_frames}", flush=True)
 
         start_time = time.time()
 
-        # Phase 1: generate codebooks for all GOPs in parallel — saved to temp/ on disk
         tmp_dir = str(pathlib.Path(__file__).parent.parent / "temp")
         try:
             gop_codebook_paths = generate_gop_unified_codebooks(
@@ -334,8 +314,7 @@ class VideoEncoderCore:
             print("\n⚠️  Interrupted during codebook generation")
             raise
 
-        # Phase 2: sort codebooks by usage frequency — load/save one at a time
-        print("Sorting codebooks by usage frequency...")
+        print("Training codebook: sorting by usage frequency...", flush=True)
         try:
             self._sort_codebooks_on_disk(
                 frames, gop_codebook_paths, i_frame_interval, diff_threshold
@@ -344,8 +323,7 @@ class VideoEncoderCore:
             print("\n⚠️  Interrupted during codebook sorting")
             raise
 
-        # Phase 3: encode frames in parallel, stream output to disk
-        print("Encoding frames...")
+        print("Encoding frames...", flush=True)
         try:
             encoded_frames, frame_offsets = self._parallel_encode_frames(
                 frames, gop_codebook_paths, i_frame_interval, diff_threshold, force_i_threshold,
@@ -375,8 +353,6 @@ class VideoEncoderCore:
         return all_data, frame_offsets, i_frame_timestamps
     
     def _sort_codebooks_on_disk(self, frames, gop_codebook_paths, i_frame_interval, diff_threshold):
-        """Sort each codebook by usage frequency.
-        Loads one GOP pickle at a time, sorts, saves back, frees RAM."""
         import pickle
         total_gops = len(gop_codebook_paths)
         done = 0
@@ -427,7 +403,6 @@ class VideoEncoderCore:
                                     for i in bindices
                                 ])
 
-            # Save sorted codebook back to disk, free RAM
             with open(pkl_path, 'wb') as f:
                 pickle.dump(gop_data, f, protocol=4)
             del gop_data, codebook, counts
@@ -440,7 +415,6 @@ class VideoEncoderCore:
                                force_i_threshold, enabled_segments_bitmap, enabled_medium_segments_bitmap, 
                                codebook_size, color_fallback_threshold, motion_compensation_enabled, 
                                motion_update_threshold, max_workers):
-        """Parallel frame encoding — workers load codebooks from disk, not from RAM."""
         import pickle
         num_frames = len(frames)
         num_gops = (num_frames + i_frame_interval - 1) // i_frame_interval
@@ -461,7 +435,6 @@ class VideoEncoderCore:
                 else:
                     frames_chunk = frames[start_frame:end_frame]
 
-                # Pass pkl paths — worker loads from disk
                 gop_paths_chunk = {
                     gop_start: gop_codebook_paths[gop_start]
                     for gop_start in range(i * i_frame_interval, end_gop * i_frame_interval, i_frame_interval)
@@ -501,12 +474,10 @@ class VideoEncoderCore:
                             motion_compensation_enabled, motion_update_threshold)
                 chunk_data_list.append(chunk_data)
         
-        print(f"  Parallel encoding: {len(chunk_data_list)} chunks, ~{len(frames) // len(chunk_data_list)} frames each")
+        print(f"Parallel encoding: {len(chunk_data_list)} chunks, ~{len(frames) // len(chunk_data_list)} frames each", flush=True)
         
         total_frames = len(frames)
         
-        # No queue — progress tracked by counting completed futures
-        # Append None as progress_queue placeholder so worker signature stays consistent
         chunk_data_list = [chunk + (None,) for chunk in chunk_data_list]
         
         with ProcessPoolExecutor(max_workers=min(len(chunk_data_list), max_workers),
@@ -517,7 +488,6 @@ class VideoEncoderCore:
                 import time as _time
                 while True:
                     done_count = sum(1 for f in futures if f.done())
-                    # Estimate frames done proportionally across chunks
                     done_frames = int(done_count / len(futures) * total_frames)
                     _progress_bar(done_frames, total_frames, prefix="Encoding frames ")
                     if done_count == len(futures):
@@ -532,9 +502,8 @@ class VideoEncoderCore:
                 executor.shutdown(wait=False, cancel_futures=True)
                 raise
 
-            print()  # newline after progress bar
+            print()
             
-            # Collect results — raises if any worker failed
             results = [f.result() for f in futures]
             results.sort(key=lambda x: x[2])
             

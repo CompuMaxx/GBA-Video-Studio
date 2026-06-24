@@ -1,21 +1,13 @@
-#!/usr/bin/env python3
-"""
-Audio encoder for GBA video player.
-
-Supported --audio-format values:
-  pcm   — 8-bit signed PCM, 1 byte/sample. Direct DMA playback, no decode.
-  adpcm — IMA ADPCM 4-bit, 0.5 bytes/sample (~50% smaller than PCM).
-          Decoded in real-time by a Timer 1 ISR on the GBA; played via DMA.
-          Uses IMA9 ADPCM (compatible with Damian Yerrick's decoder).
-          Sample rate is automatically snapped to the nearest GBA "nice rate"
-          (Timer 0 reload divides 280896 exactly) to guarantee zero A/V drift.
-"""
+#encoder/audio_encoder.py
 
 import subprocess
 import tempfile
 import os
 import struct
+import sys
 from pathlib import Path
+
+_CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 from pydub import AudioSegment
 import numpy as np
 
@@ -39,7 +31,6 @@ _STEP_TAB = [
 ]
 
 def ima9_rescale(step, code):
-    """IMA9 rescale function (matches GBA decoder)."""
     diff = step >> 3
     if code & 1: diff += step >> 2
     if code & 2: diff += step >> 1
@@ -66,10 +57,8 @@ def encode_adpcm(pcm16: np.ndarray) -> bytes:
             sign = 8
             diff = -diff
 
-        # IMA9 quantization: 4 * diff // step
         code = (4 * diff) // step
         if code > 7: code = 7
-        # IMA9: code 7 → 6 (special mapping)
         if code == 7: code = 6
 
         recon = ima9_rescale(step, code | sign)
@@ -94,10 +83,6 @@ def encode_adpcm(pcm16: np.ndarray) -> bytes:
 
 
 def parse_sample_rate(value):
-    """
-    Parse audio sample rate. Accepts integers in range 6500-44100.
-    For ADPCM the encoder snaps to the nearest nice rate automatically.
-    """
     if isinstance(value, int):
         return value
     try:
@@ -112,16 +97,6 @@ def parse_sample_rate(value):
 
 
 class AudioEncoder:
-    """
-    Audio encoder: extracts audio from video → GBA-compatible bytes.
-
-    Supported audio_format values:
-      'pcm'   — signed 8-bit PCM (default). 1 byte/sample. DMA direct.
-      'adpcm' — IMA ADPCM 4-bit. 0.5 bytes/sample (~50% smaller).
-                Decoded in real-time by a Timer 1 ISR on the GBA; played via DMA.
-                Sample rate snapped to nearest GBA nice rate for zero A/V drift.
-    """
-
     FORMAT_PCM   = "pcm"
     FORMAT_ADPCM = "adpcm"
 
@@ -135,12 +110,8 @@ class AudioEncoder:
         self.audio_format = audio_format
 
         TIMER_FREQ   = 16777216
-        FRAME_CYCLES = 280896  # cycles per VBlank (GBA hardware constant)
+        FRAME_CYCLES = 280896
 
-        # Damian Yerrick's nice rates table — only sample rates where the timer
-        # reload divides FRAME_CYCLES exactly, guaranteeing zero accumulated
-        # A/V sync error for ADPCM.
-        # Format: (reload, real_rate_hz, samples_per_frame)
         ADPCM_NICE_RATES = [
             ( 399, 42048.16, 704),
             ( 418, 40136.88, 672),
@@ -157,7 +128,6 @@ class AudioEncoder:
         ]
 
         if self.audio_format == self.FORMAT_ADPCM:
-            # Snap to the nearest nice rate to the requested sample rate.
             best = min(ADPCM_NICE_RATES,
                        key=lambda r: abs(r[1] - self.sample_rate))
             self.timer_reload      = best[0]
@@ -181,9 +151,9 @@ class AudioEncoder:
                   f"(reload={self.timer_reload})")
 
         if self.audio_format == self.FORMAT_PCM:
-            self.bytes_per_second = self.real_sample_rate   # 1 byte/sample
-        else:  # ADPCM
-            self.bytes_per_second = self.real_sample_rate / 2.0  # 0.5 bytes/sample
+            self.bytes_per_second = self.real_sample_rate
+        else:
+            self.bytes_per_second = self.real_sample_rate / 2.0
 
     def extract_audio_from_video(
         self,
@@ -194,14 +164,8 @@ class AudioEncoder:
         frame_count=None,
         volume_percent: float = 100.0,
         temp_dir: str = None,
-        video_fps_raw: int = None,  # VIDEO_FPS de video_data.h (* 10000); si None se aproxima
+        video_fps_raw: int = None,
     ):
-        """
-        Extract audio from video and convert to GBA-ready bytes.
-        Returns (audio_bytes, i_frame_audio_offsets, frame_audio_offsets).
-
-        temp_dir: if provided, save intermediate WAV there instead of system temp.
-        """
         print(f"Extracting audio from video...")
         print(f"  Sample rate : {self.sample_rate} Hz")
         print(f"  Format      : {self.audio_format.upper()}")
@@ -219,7 +183,6 @@ class AudioEncoder:
             keep_files = False
 
         try:
-            # Extract 16-bit mono PCM via ffmpeg
             cmd = ["ffmpeg", "-i", video_path]
             if start_time > 0:
                 cmd.extend(["-ss", str(start_time)])
@@ -230,12 +193,12 @@ class AudioEncoder:
                 "-ac", "1", "-ar", str(int(round(self.real_sample_rate))),
                 "-y", wav_path,
             ])
-            result = subprocess.run(cmd, capture_output=True, text=True)
+            result = subprocess.run(cmd, capture_output=True, text=True,
+                                    creationflags=_CREATE_NO_WINDOW)
             if result.returncode != 0:
                 print(f"❌ ffmpeg failed: {result.stderr}")
                 return None
 
-            # Load + optional volume adjust
             _real_sr_int = int(round(self.real_sample_rate))
             sound = (
                 AudioSegment.from_file(wav_path)
@@ -259,23 +222,13 @@ class AudioEncoder:
                 while len(audio_bytes) % 4 != 0:
                     audio_bytes.append(0x00)
                 audio_bytes = bytes(audio_bytes)
-            else:  # ADPCM
+            else:
                 audio_bytes = bytes(bytearray(encode_adpcm(pcm16)))
 
             total = len(audio_bytes)
 
-            # Per-frame byte offsets using exact integer arithmetic.
-            # Float method (ts * bytes_per_second) accumulates up to 2 bytes of error
-            # at some sample rates (e.g. 11025 Hz → ~90ms desync over 60s).
-            #
-            # Exact method: replicates the GBA frame accumulator and exact timer reload.
-            #   VBlank for frame i  = floor(i * LCD_FPS_RAW / VIDEO_FPS_RAW)
-            #   Samples up to VBl N = floor(N * TIMER_FREQ * 10000 / (reload * LCD_FPS_RAW))
-            #   ADPCM bytes         = samples // 2, aligned to even
-            #
-            # GBA hardware constants (fixed):
             GBA_TIMER_FREQ  = 16777216
-            GBA_LCD_FPS_RAW = 597275   # 59.7275 Hz * 10000
+            GBA_LCD_FPS_RAW = 597275
             if video_fps_raw is not None:
                 GBA_VIDEO_FPS_RAW = video_fps_raw
             else:
@@ -288,7 +241,6 @@ class AudioEncoder:
                     samples_i = (vbl_i * GBA_TIMER_FREQ * 10000) // (self.timer_reload * GBA_LCD_FPS_RAW)
                     off = (samples_i // 2) & ~1
                 else:
-                    # PCM: 1 byte per sample, same exact method.
                     vbl_i = (i * GBA_LCD_FPS_RAW) // GBA_VIDEO_FPS_RAW
                     samples_i = (vbl_i * GBA_TIMER_FREQ * 10000) // (self.timer_reload * GBA_LCD_FPS_RAW)
                     off = samples_i & ~1
@@ -312,17 +264,10 @@ class AudioEncoder:
             if not keep_files and os.path.exists(wav_path):
                 os.unlink(wav_path)
 
-    # ------------------------------------------------------------------
     def recalculate_frame_offsets(self, frame_count: int, audio_total_bytes: int,
                                    video_fps_raw: int) -> list:
-        """
-        Recalculate frame_audio_offsets using exact integer arithmetic matching
-        the GBA's frame accumulator and Timer 0 reload value.
-
-        video_fps_raw: VIDEO_FPS from video_data.h (= fps * 10000, integer).
-        """
         GBA_TIMER_FREQ  = 16777216
-        GBA_LCD_FPS_RAW = 597275  # 59.7275 Hz * 10000
+        GBA_LCD_FPS_RAW = 597275
 
         offsets = []
         for i in range(frame_count):
@@ -354,7 +299,6 @@ class AudioEncoder:
         i_frame_audio_offsets=None,
         frame_audio_offsets=None,
     ):
-        """Write include/video/audio_data.h."""
         guard   = "AUDIO_DATA_H"
         fmt_val = 0 if self.audio_format == self.FORMAT_PCM else 1
 
@@ -402,7 +346,6 @@ class AudioEncoder:
         i_frame_audio_offsets=None,
         frame_audio_offsets=None,
     ):
-        """Write binary data files consumed by the Makefile bin2o rule."""
         self._write_binary(output_dir / "audio_data.bin", audio_data)
         if i_frame_audio_offsets:
             self._write_int32_bin(

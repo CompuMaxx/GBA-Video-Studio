@@ -15,6 +15,7 @@
  */
 
 #include "global.h"
+#include "bg.h"
 #include "video.h"
 #include "task.h"
 #include "gpu_regs.h"
@@ -32,9 +33,11 @@ static const u8  sClipLut[]           = INCBIN_U8( "graphics/video/clip_lookup_t
 static const u16 sBigBlockOffsets[]   = INCBIN_U16("graphics/video/big_block_offsets.bin");
 static const u16 sZoneBlockOffsets[]  = INCBIN_U16("graphics/video/zone_block_offsets.bin");
 static const u16 sZoneMotionOffsets[] = INCBIN_U16("graphics/video/zone_motion_offsets.bin");
+#if VIDEO_AUDIO_FORMAT != 2
 static const u8  sAudioData[]         = INCBIN_U8( "graphics/video/audio_data.bin");
 #ifdef VIDEO_FRAME_AUDIO_COUNT
 static const u32 sFrameAudioOffsets[] = INCBIN_U32("graphics/video/frame_audio_offsets.bin");
+#endif
 #endif
 
 /* ---------------------------------------------------------------------------
@@ -51,7 +54,7 @@ typedef struct {
     s8 cr;
 } __attribute__((packed)) VidYuvBlock;
 
-/* RGB555 2x2 block - named fields only (no anonymous union, agbcc compat) */
+/* RGB555 2x2 block - named fields only*/
 typedef struct {
     u16 row0[2];
     u16 row1[2];
@@ -73,7 +76,7 @@ typedef struct {
 typedef struct {
     u8             codebookRaw[VIDEO_CODEBOOK_SIZE * 6 + 4];
     VidRgb555Block rgb555Buf[2][VIDEO_CODEBOOK_SIZE];
-    u16            frameBuf[DISPLAY_WIDTH * DISPLAY_HEIGHT];
+    u16 ALIGNED(4) frameBuf[DISPLAY_WIDTH * DISPLAY_HEIGHT];
 #if VIDEO_AUDIO_FORMAT == 1
     s8             mixBuf[2][VIDEO_ADPCM_SPF];
     /* ADPCM predictor state */
@@ -168,7 +171,6 @@ static void BitReader_Finish(BitReader *r) {
  * --------------------------------------------------------------------------- */
 
 static void ConvertYuvToRgb555(const VidYuvBlock *yuv, VidRgb555Block *rgb, s32 size) {
-    /* sClipLut[0] = input index -1024; access as lut[1024 + value] */
     const u8 *lut = sClipLut + 1024;
     s32 i, y, x;
     for (i = 0; i < size; i++) {
@@ -191,7 +193,6 @@ static void ConvertYuvToRgb555(const VidYuvBlock *yuv, VidRgb555Block *rgb, s32 
     }
 }
 
-/* Alignment-safe DMA codebook copy */
 static void CopyCodebook(u8 *dstRaw, const u8 *src, VidYuvBlock **outPtr, s32 size) {
     u8  *dst;
     s32  remain;
@@ -199,7 +200,7 @@ static void CopyCodebook(u8 *dstRaw, const u8 *src, VidYuvBlock **outPtr, s32 si
 
     dst     = dstRaw + 4;
     *outPtr = (VidYuvBlock *)dst;
-    remain  = size * 6; /* sizeof(VidYuvBlock) = 6 */
+    remain  = size * 6;
 
     if ((u32)src & 1) {
         u8 d = *src++;
@@ -343,26 +344,17 @@ static void SoundResumeAdpcm(void) {
     REG_SOUNDCNT_H = SOUND_A_MIX_FULL | SOUND_A_RIGHT_OUTPUT |
                      SOUND_A_LEFT_OUTPUT | SOUND_A_FIFO_RESET;
 
-    /* 1. Stop both timers */
     REG_TM1CNT_H = 0;
     REG_TM0CNT_H = 0;
-
-    /* 2. Arm DMA1 with buffer 0 */
     REG_DMA1CNT_H = 0;
     REG_DMA1SAD   = (u32)sCtx->mixBuf[0];
     REG_DMA1DAD   = (u32)&REG_FIFO_A;
     REG_DMA1CNT_L = 1;
     REG_DMA1CNT_H = DMA_DEST_FIXED | DMA_SRC_INC | DMA_REPEAT |
                     DMA_32BIT | DMA_START_SPECIAL | DMA_ENABLE;
-
-    /* 3. Load Timer 1 reload WITHOUT enabling it */
     REG_TM1CNT_L = (u16)(0x10000 - VIDEO_ADPCM_SPF);
-
-    /* 4. Start Timer 0 - exact reload from encoder (nice rate) */
     REG_TM0CNT_L = (u16)(0x10000 - VIDEO_ADPCM_TIMER_RELOAD);
     REG_TM0CNT_H = TIMER_ENABLE;
-
-    /* 5. Enable Timer 1 - counts from first complete Timer 0 overflow */
     REG_TM1CNT_H = VIDEO_TIMER_CASCADE | TIMER_INTR_ENABLE | TIMER_ENABLE;
 }
 
@@ -446,11 +438,6 @@ static void VideoDecoder_PreloadCodebook(const u8 *src) {
     }
 }
 
-static void VideoDecoder_PreloadCodebookBlocking(const u8 *src) {
-    while (!sRgb555Loaded)
-        VideoDecoder_PreloadCodebook(src);
-}
-
 static void VideoDecoder_FindNextIFrame(s32 startFrame) {
     const s32 kMaxSearch = 30;
     s32 i;
@@ -475,12 +462,6 @@ static void RenderBlock(const VidRgb555Block *cb, u16 *dst) {
     dst[1]              = cb->row0[1];
     dst[DISPLAY_WIDTH]  = cb->row1[0];
     dst[DISPLAY_WIDTH+1]= cb->row1[1];
-}
-
-static void RenderBlock32(const VidRgb555Block *cb, u16 *dst) {
-    /* 32-bit writes for speed - requires 4-byte aligned dst */
-    *(u32 *)(&dst[0])            = (u32)cb->row0[0] | ((u32)cb->row0[1] << 16);
-    *(u32 *)(&dst[DISPLAY_WIDTH])= (u32)cb->row1[0] | ((u32)cb->row1[1] << 16);
 }
 
 static void RenderColorBlock(const VidRgb555Block *cb, u16 *dst) {
@@ -735,28 +716,44 @@ void VideoPlayer_ForceStop(void) {
         gTasks[taskId].tState = 2;
 }
 
+static void VideoPlayer_InitGpu(void)
+{
+    DmaClearLarge16(3, (void *)VRAM, VRAM_SIZE, 0x1000);
+    DmaClear32(3, (void *)OAM, OAM_SIZE);
+    DmaClear16(3, (void *)PLTT, PLTT_SIZE);
+
+    SetGpuReg(REG_OFFSET_DISPCNT, 0);
+
+    ResetBgsAndClearDma3BusyFlags(0);
+
+    SetBgAffine(2, 0, 0, 0, 0, 256, 256, 0);
+    SetGpuReg(REG_OFFSET_BG2HOFS, 0);
+    SetGpuReg(REG_OFFSET_BG2VOFS, 0);
+    SetGpuReg(REG_OFFSET_BG2X_L, 0);
+    SetGpuReg(REG_OFFSET_BG2X_H, 0);
+    SetGpuReg(REG_OFFSET_BG2Y_L, 0);
+    SetGpuReg(REG_OFFSET_BG2Y_H, 0);
+    SetGpuReg(REG_OFFSET_DISPCNT, DISPCNT_MODE_3 | DISPCNT_BG2_ON);
+}
+
 static void VideoPlayer_Init(u8 taskId) {
     struct Task *t = &gTasks[taskId];
 
     sCtx = AllocZeroed(sizeof(VideoPlayerCtx));
     if (sCtx == NULL) {
-        /* Heap full — signal done so the watcher task can handle transition. */
         gTasks[taskId].tDone = TRUE;
         DestroyTask(taskId);
         return;
     }
 
     t->tSavedDispcnt = REG_DISPCNT;
-    SetGpuReg(REG_OFFSET_DISPCNT, DISPCNT_MODE_3 | DISPCNT_BG2_ON);
+    VideoPlayer_InitGpu();
 
-    /* Stop m4a and silence all DMA sound channels before taking over audio.
-     * m4a may be using DMA1/DMA2 for DirectSound; stopping them prevents
-     * interference with our ADPCM DMA1 setup. */
     m4aSoundVSyncOff();
-    REG_DMA1CNT_H = 0;    /* stop DirectSound channel A DMA (m4a) */
-    REG_DMA2CNT_H = 0;    /* stop DirectSound channel B DMA (m4a) */
-    REG_SOUNDCNT_X = 0;   /* master sound off — clear all channel state */
-    REG_SOUNDCNT_H = 0;   /* clear DMA sound config */
+    REG_DMA1CNT_H = 0;
+    REG_DMA2CNT_H = 0;
+    REG_SOUNDCNT_X = 0;
+    REG_SOUNDCNT_H = 0;
 
     VideoDecoder_Init();
     CpuFastFill(0, sCtx->frameBuf, DISPLAY_WIDTH * DISPLAY_HEIGHT * 2);
@@ -819,9 +816,6 @@ static void VideoPlayer_Run(u8 taskId) {
         return;
     }
 
-    /* Skip key — interrupt playback on user-defined button press.
-     * VIDEO_SKIP_KEY is defined in video.h (generated by encoder).
-     * Default: A_BUTTON. Set to 0 to disable skipping entirely. */
 #if VIDEO_SKIP_KEY != 0
     if (gMain.newKeys & VIDEO_SKIP_KEY)
         t->tState = 2;
@@ -837,19 +831,11 @@ static void VideoPlayer_Cleanup(u8 taskId) {
 #endif
 
     SetVBlankCallback(NULL);
-    /* Restore audio hardware cleanly.
-     * The GBA SOUNDBIAS register must be ramped back to the standard value
-     * (0x200) gradually to avoid a high-frequency click/buzz on the DAC.
-     * Procedure follows the GBA hardware manual recommendation:
-     *   1. Stop all active sound channels and DMA.
-     *   2. Wait one VBlank so the DAC output settles to zero.
-     *   3. Restore SOUNDBIAS to 0x200 (8-bit PWM, standard for m4a).
-     *   4. Reinitialize m4a engine and resume VSync callbacks. */
-    REG_SOUNDCNT_X = 0;     /* master off — silence all channels immediately */
-    REG_SOUNDCNT_H = 0;     /* stop DMA audio                                */
-    REG_SOUNDCNT_L = 0;     /* zero CGB channel volumes                      */
-    VBlankIntrWait();        /* wait one full frame for DAC to drain to zero  */
-    REG_SOUNDBIAS  = 0x200; /* restore standard bias — no signal on DAC now  */
+    REG_SOUNDCNT_X = 0;
+    REG_SOUNDCNT_H = 0;
+    REG_SOUNDCNT_L = 0;
+    VBlankIntrWait();
+    REG_SOUNDBIAS  = 0x200;
     m4aSoundInit();
     m4aSoundVSyncOn();
     SetGpuReg(REG_OFFSET_DISPCNT, (u16)gTasks[taskId].tSavedDispcnt);
