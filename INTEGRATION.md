@@ -4,26 +4,10 @@ Integration guide for decompilation projects (like **pokefirered** and **pokeeme
 
 ## Demos
 
-<p align="center">
-<table>
-  <tr>
-    <td align="center">
-      <img src="assets/integration/pokefirered.gif" alt="pokefirered" width="480"/>
-      <br>
-      <a href="https://youtu.be/cDxke11l7BY" target="_blank" rel="noopener noreferrer">
-        <img src="https://img.shields.io/badge/pokefirered-YouTube-red?style=flat&logo=youtube&logoColor=white" alt="pokefirered YouTube"/>
-      </a>
-    </td>
-    <td align="center">
-      <img src="assets/integration/pokeemerald-expansion.gif" alt="pokeemerald-expansion" width="480"/>
-      <br>
-      <a href="https://youtu.be/xW-visA8VNg" target="_blank" rel="noopener noreferrer">
-        <img src="https://img.shields.io/badge/pokeemerald--expansion-YouTube-red?style=flat&logo=youtube&logoColor=white" alt="pokeemerald-expansion YouTube"/>
-      </a>
-    </td>
-  </tr>
-</table>
-</p>
+<div align="center">
+  <video src="https://github.com/user-attachments/assets/80fe56eb-693d-4b8a-8505-7d813a0e7ee9" width="100%" controls></video>
+  <video src="https://github.com/user-attachments/assets/5453ba12-e180-49cb-b239-5e053558ed8b" width="100%" controls></video>
+</div>
 
 ---
 

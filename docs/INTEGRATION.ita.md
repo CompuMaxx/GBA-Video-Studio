@@ -5,8 +5,8 @@ Guida all'integrazione per progetti di decompilazione (come **pokefirered** e **
 ## Dimostrazioni
 
 <div align="center">
-  <video src="https://github.com/user-attachments/assets/6edfbcfc-aa99-4d08-ba14-8b1e4790552a" width="100%" controls></video>
-  <video src="https://github.com/user-attachments/assets/61943f87-4d0a-4420-b6c7-1237ad15f94f" width="100%" controls></video>
+  <video src="https://github.com/user-attachments/assets/80fe56eb-693d-4b8a-8505-7d813a0e7ee9" width="100%" controls></video>
+  <video src="https://github.com/user-attachments/assets/5453ba12-e180-49cb-b239-5e053558ed8b" width="100%" controls></video>
 </div>
 
 ---
