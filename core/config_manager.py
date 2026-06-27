@@ -5,7 +5,7 @@ from pathlib import Path
 
 
 class ConfigManager:
-    APP_VERSION = "1.0.0"
+    APP_VERSION = "1.1.0"
     
     def __init__(self, config_file="config.ini"):
         self.config_file = config_file

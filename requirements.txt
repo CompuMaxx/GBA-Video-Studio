@@ -14,11 +14,7 @@ scipy>=1.7.0
 scikit-learn>=1.0.0
 pydub>=0.25.0
 Pillow>=8.0.0
+imageio-ffmpeg>=0.4.9
 
 # Optional: for better performance
 llvmlite>=0.38.0
-
-# Note: ffmpeg must be installed separately for audio extraction
-# Windows: https://ffmpeg.org/download.html
-# macOS: brew install ffmpeg
-# Linux: apt install ffmpeg

@@ -207,7 +207,7 @@ Construido con **Python** y **PySide6 / PySide2** (detección automática según
 - **`VideoController`** — reproducción basada en OpenCV con búsqueda precisa por fotogramas.
 - **`PresetManager`** — preajustes de codificación integrados y definidos por el usuario.
 - **`VideoEncoderCore`** — codificador VQ en paralelo por GOP (K-means + compensación de movimiento).
-- **`AudioEncoder`** — extractor PCM / IMA ADPCM mediante ffmpeg.
+- **`AudioEncoder`** — extractor PCM / IMA ADPCM a través de ffmpeg incluido (imageio-ffmpeg).
 - **`Translator` / `ConfigManager`** — cambio de idioma en tiempo de ejecución y configuración persistente.
 
 ---
@@ -223,9 +223,19 @@ Descarga desde [GitHub Releases](https://github.com/CompuMaxx/GBA-Video-Studio/r
 | `GBAVideoStudio_Setup.exe` | Integrado | Windows 10 / 11 |
 | `GBAVideoStudio_Legacy_Setup.exe` | Integrado | Windows 7 / 8 / 8.1 |
 
+### Opción 2 — Portable
+
+Descargue `GBAVideoStudio_Portable.7z` desde [GitHub Releases](https://github.com/CompuMaxx/GBA-Video-Studio/releases), extraiga en cualquier lugar y ejecute `GBAVideoStudio.exe`. No requiere instalación.
+
+| Archivo | Python | SO |
+|---|---|---|
+| `GBAVideoStudio_Portable.7z` | Incluido (PySide2) | Windows 7+ |
+
+> La versión portable registra su ubicación en el registro de Windows en el primer inicio para que el actualizador integrado pueda localizarla independientemente de dónde se extraiga.
+
 ---
 
-### Opción 2 — Ejecutar desde el código fuente
+### Opción 3 — Ejecutar desde el código fuente
 
 #### Requisitos
 
@@ -236,8 +246,9 @@ Descarga desde [GitHub Releases](https://github.com/CompuMaxx/GBA-Video-Studio/r
 
 #### Herramientas externas
 
-- **ffmpeg** — `winget install ffmpeg` o [ffmpeg.org](https://ffmpeg.org/download.html)
-- **devkitPro** — instala el grupo `gba-dev` desde [devkitpro.org](https://devkitpro.org/wiki/Getting_Started)
+- **devkitPro** — instale el grupo `gba-dev` desde [devkitpro.org](https://devkitpro.org/wiki/Getting_Started) (requerido solo para la compilación de ROM — la conversión de video funciona sin él)
+
+> ffmpeg se incluye automáticamente a través de `imageio-ffmpeg` — no se requiere instalación por separado.
 
 #### Pasos
 

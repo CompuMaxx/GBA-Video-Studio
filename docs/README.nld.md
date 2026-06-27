@@ -207,7 +207,7 @@ Gebouwd met **Python** en **PySide6 / PySide2** (automatisch gedetecteerd op bas
 - **`VideoController`** — OpenCV-gebaseerde afspeling met frame-nauwkeurig zoeken.
 - **`PresetManager`** — ingebouwde en door de gebruiker gedefinieerde encoderingspresets.
 - **`VideoEncoderCore`** — GOP-parallelle VQ-encoder (K-means + bewegingscompensatie).
-- **`AudioEncoder`** — PCM / IMA ADPCM-extractor via ffmpeg.
+- **`AudioEncoder`** — PCM / IMA ADPCM-extractor via meegeleverde ffmpeg (imageio-ffmpeg).
 - **`Translator` / `ConfigManager`** — runtime-taalwisseling en persistente configuratie.
 
 ---
@@ -223,9 +223,19 @@ Download van [GitHub Releases](https://github.com/CompuMaxx/GBA-Video-Studio/rel
 | `GBAVideoStudio_Setup.exe` | Gebundeld | Windows 10 / 11 |
 | `GBAVideoStudio_Legacy_Setup.exe` | Gebundeld | Windows 7 / 8 / 8.1 |
 
+### Optie 2 — Portable
+
+Download `GBAVideoStudio_Portable.7z` van [GitHub Releases](https://github.com/CompuMaxx/GBA-Video-Studio/releases), pak uit waar u wilt en voer `GBAVideoStudio.exe` uit. Geen installatie vereist.
+
+| Archief | Python | OS |
+|---|---|---|
+| `GBAVideoStudio_Portable.7z` | Gebundeld (PySide2) | Windows 7+ |
+
+> De draagbare versie registreert zijn locatie bij eerste opstart in het Windows-register, zodat de ingebouwde updater het kan vinden, ongeacht waar het is uitgepakt.
+
 ---
 
-### Optie 2 — Uitvoeren vanuit broncode
+### Optie 3 — Uitvoeren vanuit broncode
 
 #### Vereisten
 
@@ -236,8 +246,9 @@ Download van [GitHub Releases](https://github.com/CompuMaxx/GBA-Video-Studio/rel
 
 #### Externe tools
 
-- **ffmpeg** — `winget install ffmpeg` of [ffmpeg.org](https://ffmpeg.org/download.html)
-- **devkitPro** — installeer de `gba-dev`-groep van [devkitpro.org](https://devkitpro.org/wiki/Getting_Started)
+- **devkitPro** — installeer de `gba-dev`-groep van [devkitpro.org](https://devkitpro.org/wiki/Getting_Started) (alleen vereist voor ROM-compilatie — videoconversie werkt zonder)
+
+> ffmpeg wordt automatisch meegeleverd via `imageio-ffmpeg` — geen aparte installatie vereist.
 
 #### Stappen
 

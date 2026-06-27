@@ -42,7 +42,12 @@ else:
 
 
 def open_video_dialog(main_window):
-    if main_window.config_manager and main_window.config_manager.getboolean('SETTINGS', 'remember_file_paths', False):
+    remember = (main_window.config_manager and
+                main_window.config_manager.getboolean('SETTINGS', 'remember_file_paths', False))
+
+    if main_window._session_last_video_dir and os.path.exists(main_window._session_last_video_dir):
+        default_dir = main_window._session_last_video_dir
+    elif remember:
         default_dir = main_window.config_manager.get('PATHS', 'last_video_path', '')
         if default_dir:
             default_dir = os.path.dirname(default_dir)
@@ -72,6 +77,7 @@ def load_video(main_window, path):
                 raise Exception(main_window.tr("cannot_open_video", default="Cannot open video file:\n{path}", path=path))
 
             main_window.video_path = path
+            main_window._session_last_video_dir = os.path.dirname(path)
             if main_window.config_manager and main_window.config_manager.getboolean('SETTINGS', 'remember_file_paths', False):
                 _save_last_video(main_window, path)
 
@@ -149,7 +155,7 @@ def _lock_ui(main_window, locked):
         main_window.timeline, main_window.frame_spin,
         main_window.crop_edit, main_window.letterbox_check,
         main_window.btn_apply_filters, main_window.show_preview_check,
-        main_window.btn_browse_output,
+        main_window.rom_name_edit, main_window.btn_browse_output,
         main_window.btn_mute, main_window.volume_slider,
         main_window.fps_combo, main_window.iframe_interval,
         main_window.diff_threshold, main_window.variance_threshold,
@@ -170,6 +176,8 @@ def _lock_ui(main_window, locked):
                 w.setEnabled(not locked)
             except Exception:
                 pass
+    if hasattr(main_window, 'action_build_rom'):
+        main_window.action_build_rom.setEnabled(not locked)
     for cb in main_window.button_checkboxes:
         if cb is not None:
             try:
@@ -178,17 +186,214 @@ def _lock_ui(main_window, locked):
                 pass
 
 
-def _cleanup_conversion_dirs(project_root, include_output=False):
-    for d in ("temp", "video", "build"):
-        p = project_root / d
-        if p.exists():
-            shutil.rmtree(str(p), ignore_errors=True)
-    if include_output:
-        for p in (project_root / "output", project_root / "GBA_Video.gba"):
-            if p.is_dir():
+def _cleanup_conversion_dirs(project_root, include_output=False, scope="all"):
+    tmp = project_root / "temp"
+    if tmp.exists():
+        shutil.rmtree(str(tmp), ignore_errors=True)
+
+    if scope == "all":
+        for d in ("video", "build"):
+            p = project_root / d
+            if p.exists():
                 shutil.rmtree(str(p), ignore_errors=True)
-            elif p.exists():
-                p.unlink(missing_ok=True)
+        if include_output:
+            for p in (project_root / "output", project_root / "GBA_Video.gba"):
+                if p.is_dir():
+                    shutil.rmtree(str(p), ignore_errors=True)
+                elif p.exists():
+                    p.unlink(missing_ok=True)
+
+    elif scope == "video_only":
+        video_dir = project_root / "video"
+        if video_dir.exists():
+            for f in video_dir.glob("video_data*"):
+                try:
+                    f.unlink()
+                except Exception:
+                    pass
+            for f in ("clip_lookup_table.bin", "big_block_offsets.bin",
+                      "zone_block_offsets.bin", "zone_motion_offsets.bin"):
+                p = video_dir / f
+                if p.exists():
+                    try:
+                        p.unlink()
+                    except Exception:
+                        pass
+        inc = project_root / "include" / "video" / "video_data.h"
+        if inc.exists():
+            inc.unlink(missing_ok=True)
+        build_dir = project_root / "build"
+        if build_dir.exists():
+            shutil.rmtree(str(build_dir), ignore_errors=True)
+
+    elif scope == "audio_only":
+        video_dir = project_root / "video"
+        if video_dir.exists():
+            for f in video_dir.glob("audio_data*"):
+                try:
+                    f.unlink()
+                except Exception:
+                    pass
+            for f in ("frame_audio_offsets.bin", "i_frame_audio_offsets.bin"):
+                p = video_dir / f
+                if p.exists():
+                    try:
+                        p.unlink()
+                    except Exception:
+                        pass
+        inc = project_root / "include" / "video" / "audio_data.h"
+        if inc.exists():
+            inc.unlink(missing_ok=True)
+        build_dir = project_root / "build"
+        if build_dir.exists():
+            shutil.rmtree(str(build_dir), ignore_errors=True)
+
+
+def _snapshot_encode_state(main_window, encode_kwargs):
+    vc = main_window.video_controller
+    return {
+        "video_path":    main_window.video_path,
+        "start_frame":   vc.start_frame,
+        "end_frame":     vc.end_frame,
+        "fps":                      encode_kwargs.get("fps"),
+        "letterbox":                encode_kwargs.get("letterbox"),
+        "crop":                     encode_kwargs.get("crop"),
+        "i_frame_interval":         encode_kwargs.get("i_frame_interval"),
+        "diff_threshold":           encode_kwargs.get("diff_threshold"),
+        "force_i_threshold":        encode_kwargs.get("force_i_threshold"),
+        "variance_threshold":       encode_kwargs.get("variance_threshold"),
+        "color_fallback_threshold": encode_kwargs.get("color_fallback_threshold"),
+        "codebook_size":            encode_kwargs.get("codebook_size"),
+        "kmeans_max_iter":          encode_kwargs.get("kmeans_max_iter"),
+        "i_frame_weight":           encode_kwargs.get("i_frame_weight"),
+        "dither":                   encode_kwargs.get("dither"),
+        "no_motion_compensation":   encode_kwargs.get("no_motion_compensation"),
+        "motion_update_threshold":  encode_kwargs.get("motion_update_threshold"),
+        "max_workers":              encode_kwargs.get("max_workers"),
+        "audio_sample_rate": encode_kwargs.get("audio_sample_rate"),
+        "audio_format":      encode_kwargs.get("audio_format"),
+        "volume":            encode_kwargs.get("volume"),
+        "no_audio":          encode_kwargs.get("no_audio"),
+        "skip_key":          encode_kwargs.get("skip_key"),
+    }
+
+
+def _detect_rebuild_scope(main_window, encode_kwargs, project_root):
+    from pathlib import Path as _Path
+
+    prev = getattr(main_window, '_last_encode_state', None)
+
+    if prev is None:
+        return "all"
+
+    vd_bin   = project_root / "video" / "video_data.bin"
+    vd_h     = project_root / "include" / "video" / "video_data.h"
+    ad_bin   = project_root / "video" / "audio_data.bin"
+    ad_h     = project_root / "include" / "video" / "audio_data.h"
+    no_audio = encode_kwargs.get("no_audio", False)
+
+    video_artifacts_ok = vd_bin.exists() and vd_h.exists()
+    audio_artifacts_ok = no_audio or (ad_bin.exists() and ad_h.exists())
+
+    cur = _snapshot_encode_state(main_window, encode_kwargs)
+
+    _VIDEO_SOURCE_KEYS = {"video_path", "start_frame", "end_frame"}
+    _VIDEO_ENCODE_KEYS = {
+        "fps", "letterbox", "crop", "i_frame_interval", "diff_threshold",
+        "force_i_threshold", "variance_threshold", "color_fallback_threshold",
+        "codebook_size", "kmeans_max_iter", "i_frame_weight", "dither",
+        "no_motion_compensation", "motion_update_threshold", "max_workers",
+    }
+    _AUDIO_KEYS = {"audio_sample_rate", "audio_format", "volume", "no_audio", "skip_key"}
+
+    source_changed = any(cur[k] != prev.get(k) for k in _VIDEO_SOURCE_KEYS)
+    video_changed  = any(cur[k] != prev.get(k) for k in _VIDEO_ENCODE_KEYS)
+    audio_changed  = any(cur[k] != prev.get(k) for k in _AUDIO_KEYS)
+
+    if source_changed:
+        return "all"
+
+    if video_changed and audio_changed:
+        return "all"
+
+    if video_changed:
+        return "video_only" if audio_artifacts_ok else "all"
+
+    if audio_changed:
+        return "audio_only" if video_artifacts_ok else "all"
+
+    if video_artifacts_ok and audio_artifacts_ok:
+        return "rom_only"
+
+    return "all"
+
+
+def _estimate_size_warning(main_window):
+    GBA_ROM_LIMIT = 32 * 1024 * 1024
+    STATIC_OVERHEAD = 512 * 1024
+    USABLE = GBA_ROM_LIMIT - STATIC_OVERHEAD
+
+    vc = main_window.video_controller
+    fps_src = vc.fps or 24.0
+    start_f = vc.start_frame
+    end_f   = vc.end_frame
+    total_frames_src = vc.total_frames or 1
+
+    target_fps   = main_window.fps_combo.currentData() or 9.9546
+    i_interval   = main_window.iframe_interval.value()
+    codebook_sz  = main_window.codebook_size.value()
+    no_audio     = main_window.no_audio_check.isChecked()
+    sample_rate  = main_window.sample_rate.value()
+    audio_fmt    = main_window.audio_format.currentText().lower()
+
+    if end_f > start_f:
+        duration_s = (end_f - start_f + 1) / fps_src
+    else:
+        duration_s = total_frames_src / fps_src
+
+    total_gba_frames = duration_s * target_fps
+
+    INDICES_BYTES   = 120 * 80 * 2
+    CODEBOOK_BYTES  = codebook_sz * 12
+    i_frame_bytes   = CODEBOOK_BYTES + INDICES_BYTES
+    p_frame_bytes   = int(INDICES_BYTES * 0.40)
+
+    i_frame_ratio   = 1.0 / i_interval
+    avg_frame_bytes = i_frame_ratio * i_frame_bytes + (1 - i_frame_ratio) * p_frame_bytes
+    video_bytes     = int(avg_frame_bytes * total_gba_frames)
+
+    if no_audio:
+        audio_bytes = 0
+    elif audio_fmt == "adpcm":
+        audio_bytes = int(sample_rate * duration_s * 0.5)
+    else:
+        audio_bytes = int(sample_rate * duration_s)
+
+    total_est = video_bytes + audio_bytes
+    est_mb    = total_est / (1024 * 1024)
+    limit_mb  = USABLE   / (1024 * 1024)
+
+    if total_est <= USABLE:
+        return None
+
+    tr = main_window.tr
+    over_mb = est_mb - limit_mb
+
+    return (
+        f"<b>{tr('size_warning_title', default='Size Warning')}</b><br><br>"
+        + tr(
+            "size_warning_msg",
+            default=(
+                "The estimated output size is <b>{est_mb:.1f} MB</b>, which exceeds "
+                "the GBA ROM limit of <b>{limit_mb:.0f} MB</b> by ~{over_mb:.1f} MB.<br><br>"
+                "The build will likely fail after a long conversion. Consider reducing "
+                "the video duration, FPS, or sample rate."
+            ),
+            est_mb=est_mb,
+            limit_mb=limit_mb,
+            over_mb=over_mb,
+        )
+    )
 
 
 def export_video(main_window):
@@ -208,6 +413,48 @@ def export_video(main_window):
     if main_window.video_controller.is_playing:
         main_window.toggle_play()
         main_window.btn_play.setText("▶")
+
+    rom_name = main_window.rom_name_edit.text().strip()
+    if not rom_name or any(c in rom_name for c in r'\/:*?"<>|'):
+        QMessageBox.warning(
+            main_window,
+            main_window.tr("rom_name_invalid_title", default="Invalid ROM Name"),
+            main_window.tr("rom_name_invalid", default='Invalid filename. Avoid: \\ / : * ? " < > |'),
+        )
+        return
+
+    _warn = _estimate_size_warning(main_window)
+    if _warn:
+        from ui.qt_compat import QDialog, QVBoxLayout, QLabel, QPushButton, QHBoxLayout
+        dlg = QDialog(main_window)
+        dlg.setWindowTitle(main_window.tr("size_warning_title", default="Size Warning"))
+        dlg.setWindowFlags(
+            dlg.windowFlags()
+            & ~Qt.WindowContextHelpButtonHint
+            & ~Qt.WindowMaximizeButtonHint
+        )
+        dlg.setFixedWidth(460)
+        layout = QVBoxLayout(dlg)
+        layout.setSpacing(12)
+        layout.setContentsMargins(16, 16, 16, 16)
+        lbl = QLabel(_warn)
+        lbl.setWordWrap(True)
+        lbl.setTextFormat(Qt.RichText)
+        layout.addWidget(lbl)
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+        btn_cancel = QPushButton(main_window.tr("cancel", default="Cancel"))
+        btn_cancel.setFixedWidth(90)
+        btn_cancel.clicked.connect(dlg.reject)
+        btn_row.addWidget(btn_cancel)
+        btn_continue = QPushButton(main_window.tr("size_warning_proceed", default="Continue anyway"))
+        btn_continue.setFixedWidth(150)
+        btn_continue.setDefault(True)
+        btn_continue.clicked.connect(dlg.accept)
+        btn_row.addWidget(btn_continue)
+        layout.addLayout(btn_row)
+        if dlg.exec_() != QDialog.Accepted:
+            return
 
     vc  = main_window.video_controller
     fps = vc.fps
@@ -268,6 +515,8 @@ def export_video(main_window):
     from utils.system_utils import get_base_dir
     project_root  = get_base_dir()
 
+    rebuild_scope = _detect_rebuild_scope(main_window, encode_kwargs, project_root)
+
     _lock_ui(main_window, locked=True)
     
     main_window.btn_export.setEnabled(True)
@@ -299,19 +548,63 @@ def export_video(main_window):
         pass
     main_window.btn_export.clicked.connect(_on_cancel_clicked)
 
+    def _copy_video_files_to_output(project_root, output_folder):
+        output_src = project_root / "output"
+        output_dst = output_folder / "output"
+        try:
+            if output_src.exists():
+                if output_dst.exists():
+                    shutil.rmtree(str(output_dst))
+                shutil.copytree(str(output_src), str(output_dst))
+        except Exception:
+            pass
+
     def _run():
         try:
             _, build_gba, check_devkitpro = _get_build_functions(project_root)
 
-            main_window.export_phase_changed.emit(
-                main_window.tr("phase_encoding", default="Encoding video…"))
+            if rebuild_scope == "all":
+                _cleanup_conversion_dirs(project_root, scope="all")
+                main_window.export_phase_changed.emit(
+                    main_window.tr("phase_encoding", default="Encoding video…"))
+                encoder_cmd = _build_encoder_cmd(
+                    main_window.video_path,
+                    str(project_root / "video" / "video_data"),
+                    encode_kwargs,
+                )
+                encode_ok = _run_encoder_with_progress(main_window, encoder_cmd, project_root, cancel_event)
 
-            encoder_cmd = _build_encoder_cmd(
-                main_window.video_path,
-                str(project_root / "video" / "video_data"),
-                encode_kwargs,
-            )
-            if not _run_encoder_with_progress(main_window, encoder_cmd, project_root, cancel_event):
+            elif rebuild_scope == "video_only":
+                _cleanup_conversion_dirs(project_root, scope="video_only")
+                main_window.export_phase_changed.emit(
+                    main_window.tr("phase_encoding", default="Encoding video…"))
+                video_kwargs = dict(encode_kwargs, no_audio=True)
+                encoder_cmd = _build_encoder_cmd(
+                    main_window.video_path,
+                    str(project_root / "video" / "video_data"),
+                    video_kwargs,
+                )
+                encode_ok = _run_encoder_with_progress(main_window, encoder_cmd, project_root, cancel_event)
+
+            elif rebuild_scope == "audio_only":
+                _cleanup_conversion_dirs(project_root, scope="audio_only")
+                main_window.export_phase_changed.emit(
+                    main_window.tr("phase_encoding_audio", default="Encoding audio…"))
+                audio_cmd = _build_encoder_cmd(
+                    main_window.video_path,
+                    str(project_root / "video" / "video_data"),
+                    encode_kwargs,
+                )
+                audio_cmd.append("--audio-only")
+                encode_ok = _run_encoder_with_progress(main_window, audio_cmd, project_root, cancel_event)
+
+            else:
+                encode_ok = True
+                build_dir = project_root / "build"
+                if build_dir.exists():
+                    shutil.rmtree(str(build_dir), ignore_errors=True)
+
+            if not encode_ok:
                 if cancel_event.is_set():
                     main_window.export_timer_stop.emit()
                     main_window.export_error.emit(main_window.tr("encode_canceled", default="Conversion canceled by user."))
@@ -327,6 +620,8 @@ def export_video(main_window):
 
             if not check_devkitpro(silent=True):
                 main_window.export_timer_stop.emit()
+                _copy_video_files_to_output(project_root, output_folder)
+                main_window._last_encode_state = _snapshot_encode_state(main_window, encode_kwargs)
                 main_window.export_error.emit(main_window.tr("devkitpro_missing",
                     default="devkitPro not found. ROM build skipped.\nInstall devkitPro to compile."))
                 return
@@ -337,6 +632,7 @@ def export_video(main_window):
             build_ok, build_err = build_gba(silent=True)
             if not build_ok:
                 main_window.export_timer_stop.emit()
+                main_window._last_encode_state = _snapshot_encode_state(main_window, encode_kwargs)
                 err_msg = main_window.tr("build_failed", default="ROM build failed.")
                 if build_err:
                     err_msg += f"\n\n{build_err}"
@@ -344,7 +640,8 @@ def export_video(main_window):
                 return
 
             gba_src = project_root / "GBA_Video.gba"
-            gba_dst = output_folder / "GBA_Video.gba"
+            rom_name = main_window.rom_name_edit.text().strip()
+            gba_dst = output_folder / f"{rom_name}.gba"
             try:
                 shutil.copy2(str(gba_src), str(gba_dst))
             except Exception as e:
@@ -373,8 +670,14 @@ def export_video(main_window):
                 except Exception:
                     pass
 
+            main_window._last_encode_state = _snapshot_encode_state(main_window, encode_kwargs)
+
             main_window.export_timer_stop.emit()
             main_window.export_success_with_info.emit(rom_info)
+
+        except Exception as e:
+            main_window.export_timer_stop.emit()
+            main_window.export_error.emit(str(e))
 
         except Exception as e:
             main_window.export_timer_stop.emit()
@@ -680,7 +983,12 @@ def _browse_output_folder(main_window):
     if not main_window.video_path:
         return
 
-    if main_window.config_manager and main_window.config_manager.getboolean('SETTINGS', 'remember_file_paths', False):
+    remember = (main_window.config_manager and
+                main_window.config_manager.getboolean('SETTINGS', 'remember_file_paths', False))
+
+    if main_window._session_output_folder and os.path.exists(main_window._session_output_folder):
+        default_folder = main_window._session_output_folder
+    elif remember:
         default_folder = main_window.config_manager.get('PATHS', 'output_folder', '')
         if not default_folder or not os.path.exists(default_folder):
             default_folder = QStandardPaths.writableLocation(QStandardPaths.DocumentsLocation)
@@ -692,15 +1000,25 @@ def _browse_output_folder(main_window):
     )
     if folder:
         main_window.output_folder = folder
+        main_window._session_output_folder = folder
         main_window.output_path_edit.setText(folder)
         main_window.btn_export.setEnabled(True)
         main_window.btn_export.setStyleSheet("background-color: #00AA00; color: white; font-weight: bold; padding: 5px;")
-        _save_output_folder(main_window, folder)
+        if hasattr(main_window, 'action_build_rom'):
+            main_window.action_build_rom.setEnabled(True)
+        if remember:
+            _save_output_folder(main_window, folder)
 
 
 def _format_time(main_window, frame_num):
     from .utils import _format_time as _ft
     return _ft(main_window, frame_num)
+
+
+def _on_export_progress(main_window, phase_key, percent):
+    main_window._current_export_phase_key = phase_key
+    phase_label = main_window.translator.tr(phase_key, default=phase_key)
+    main_window.lbl_export_status.setText(f"{phase_label}  {percent}%")
 
 
 def _run_encoder_with_progress(main_window, cmd, project_root, cancel_event=None):
@@ -720,6 +1038,20 @@ def _run_encoder_with_progress(main_window, cmd, project_root, cancel_event=None
         ("Parallel encoding",      "progress_parallel"),
         ("Writing",                "progress_writing"),
         ("Done.",                  "progress_done"),
+    ]
+
+    _PROGRESS_KEYS = {
+        "progress_extracting",
+        "progress_encoding_gop",
+        "progress_training",
+        "progress_encoding_frames",
+    }
+
+    _PROGRESS_PHASE_MAP = [
+        ("gop codebooks",      "progress_encoding_gop"),
+        ("sorting codebooks",  "progress_training"),
+        ("encoding frames",    "progress_encoding_frames"),
+        ("",                   "progress_extracting"),
     ]
 
     from utils.system_utils import no_window_flags
@@ -751,24 +1083,54 @@ def _run_encoder_with_progress(main_window, cmd, project_root, cancel_event=None
     watcher_thread = threading.Thread(target=_cancel_watcher, daemon=True)
     watcher_thread.start()
 
+    _buf = []
     while True:
-        line = proc.stdout.readline()
-        
-        if not line and proc.poll() is not None:
-            break
-            
-        if line:
-            line = line.strip()
-            if line:
-                if any(c in line for c in ('░', '█', '\r')) or (
-                    '%' in line and _re.search(r'\d+\.\d+%', line)
-                ):
-                    continue
-                for prefix, key in _PREFIX_MAP:
-                    if line.startswith(prefix):
-                        main_window.export_phase_changed.emit(
-                            main_window.translator.tr(key, default=line[:80]))
+        ch = proc.stdout.read(1)
+        if not ch:
+            if proc.poll() is not None:
+                break
+            continue
+
+        if ch in ('\n', '\r'):
+            line = ''.join(_buf).strip()
+            _buf.clear()
+            if not line:
+                continue
+
+            pct_match = _re.search(r'([\d.]+)%', line)
+            if pct_match and any(c in line for c in ('░', '█')):
+                pct = int(float(pct_match.group(1)))
+                phase_key = None
+                line_lower = line.lower()
+                for prefix, key in _PROGRESS_PHASE_MAP:
+                    if prefix and prefix in line_lower:
+                        phase_key = key
                         break
+                if phase_key is None:
+                    _, phase_key = _PROGRESS_PHASE_MAP[-1]
+                main_window.export_progress.emit(phase_key, pct)
+                continue
+
+            for prefix, key in _PREFIX_MAP:
+                if line.startswith(prefix):
+                    main_window.export_phase_changed.emit(
+                        main_window.translator.tr(key, default=line[:80]))
+                    if key in _PROGRESS_KEYS:
+                        main_window.export_progress.emit(key, 0)
+                    break
+        else:
+            _buf.append(ch)
+
+    if _buf:
+        line = ''.join(_buf).strip()
+        if line:
+            for prefix, key in _PREFIX_MAP:
+                if line.startswith(prefix):
+                    main_window.export_phase_changed.emit(
+                        main_window.translator.tr(key, default=line[:80]))
+                    if key in _PROGRESS_KEYS:
+                        main_window.export_progress.emit(key, 0)
+                    break
 
     proc.wait()
     main_window._encoder_proc = None
@@ -839,6 +1201,8 @@ def _start_export_timer(main_window, phase_text):
     import time
     from ui.qt_compat import QTimer
 
+    main_window._current_export_phase_text = phase_text
+    main_window._current_export_phase_key = None
     main_window.lbl_export_status.setText(phase_text)
     main_window.lbl_export_timer.setVisible(True)
 
@@ -968,7 +1332,30 @@ def _build_memuse_html(raw_text, tr=None):
 def _execute_post_action(main_window, action_key):
     import subprocess as _sp
     import sys as _sys
-    if action_key == "on_finish_shutdown":
+    if action_key == "on_finish_open_folder":
+        folder = getattr(main_window, 'output_folder', None)
+        if folder and os.path.exists(folder):
+            if _sys.platform == "win32":
+                _sp.Popen(["explorer", os.path.normpath(folder)])
+            elif _sys.platform == "darwin":
+                _sp.Popen(["open", folder])
+            else:
+                _sp.Popen(["xdg-open", folder])
+    elif action_key == "on_finish_open_rom":
+        folder = getattr(main_window, 'output_folder', None)
+        if folder:
+            from pathlib import Path as _Path
+            rom_name_edit = getattr(main_window, 'rom_name_edit', None)
+            rom_name = rom_name_edit.text().strip() if rom_name_edit else "GBA_Video"
+            rom = _Path(folder) / f"{rom_name}.gba"
+            if rom.exists():
+                if _sys.platform == "win32":
+                    _sp.Popen(["cmd", "/c", "start", "", os.path.normpath(str(rom))])
+                elif _sys.platform == "darwin":
+                    _sp.Popen(["open", str(rom)])
+                else:
+                    _sp.Popen(["xdg-open", str(rom)])
+    elif action_key == "on_finish_shutdown":
         if _sys.platform == "win32":
             _sp.run(["shutdown", "/s", "/t", "0"])
         elif _sys.platform == "darwin":

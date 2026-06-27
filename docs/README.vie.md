@@ -207,7 +207,7 @@ Dung lượng băng 32 MB (xấp xỉ):
 - **`VideoController`** — phát lại dựa trên OpenCV với tìm kiếm chính xác theo khung hình.
 - **`PresetManager`** — cài đặt sẵn mã hóa tích hợp và do người dùng định nghĩa.
 - **`VideoEncoderCore`** — bộ mã hóa VQ song song theo GOP (K-means + bù trừ chuyển động).
-- **`AudioEncoder`** — bộ trích xuất PCM / IMA ADPCM qua ffmpeg.
+- **`AudioEncoder`** — trình trích xuất PCM / IMA ADPCM qua ffmpeg được đóng gói sẵn (imageio-ffmpeg).
 - **`Translator` / `ConfigManager`** — chuyển đổi ngôn ngữ thời gian chạy và cấu hình lâu dài.
 
 ---
@@ -223,9 +223,19 @@ Tải xuống từ [GitHub Releases](https://github.com/CompuMaxx/GBA-Video-Stud
 | `GBAVideoStudio_Setup.exe` | Đóng gói | Windows 10 / 11 |
 | `GBAVideoStudio_Legacy_Setup.exe` | Đóng gói | Windows 7 / 8 / 8.1 |
 
+### Tùy chọn 2 — Di động
+
+Tải xuống `GBAVideoStudio_Portable.7z` từ [GitHub Releases](https://github.com/CompuMaxx/GBA-Video-Studio/releases), giải nén ở bất kỳ đâu và chạy `GBAVideoStudio.exe`. Không cần cài đặt.
+
+| Tệp nén | Python | Hệ điều hành |
+|---|---|---|
+| `GBAVideoStudio_Portable.7z` | Đóng gói sẵn (PySide2) | Windows 7+ |
+
+> Bản di động đăng ký vị trí của nó trong sổ đăng ký Windows khi khởi chạy lần đầu để trình cập nhật tích hợp có thể định vị nó bất kể nó được giải nén ở đâu.
+
 ---
 
-### Tùy chọn 2 — Chạy từ mã nguồn
+### Tùy chọn 3 — Chạy từ mã nguồn
 
 #### Yêu cầu
 
@@ -236,8 +246,9 @@ Tải xuống từ [GitHub Releases](https://github.com/CompuMaxx/GBA-Video-Stud
 
 #### Công cụ bên ngoài
 
-- **ffmpeg** — `winget install ffmpeg` hoặc [ffmpeg.org](https://ffmpeg.org/download.html)
-- **devkitPro** — cài đặt nhóm `gba-dev` từ [devkitpro.org](https://devkitpro.org/wiki/Getting_Started)
+- **devkitPro** — cài đặt nhóm `gba-dev` từ [devkitpro.org](https://devkitpro.org/wiki/Getting_Started) (chỉ cần thiết cho biên dịch ROM — chuyển đổi video hoạt động mà không cần nó)
+
+> ffmpeg được đóng gói tự động qua `imageio-ffmpeg` — không cần cài đặt riêng.
 
 #### Các bước
 

@@ -17,6 +17,31 @@ from ui.qt_compat import QApplication, exec_app, QT_BACKEND, QIcon, QMessageBox,
 from ui.video_editor import VideoEditor
 
 
+def _register_install_path(version: str):
+    if sys.platform != "win32":
+        return
+    try:
+        import winreg
+        exe_path    = sys.executable if getattr(sys, 'frozen', False) else os.path.abspath(__file__)
+        install_dir = os.path.dirname(exe_path)
+
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\CompuMax\GBAVideoStudio") as k:
+                registered, _ = winreg.QueryValueEx(k, "InstallPath")
+                if os.path.normcase(registered) == os.path.normcase(install_dir):
+                    return
+        except OSError:
+            pass
+
+        key = winreg.CreateKey(winreg.HKEY_CURRENT_USER, r"Software\CompuMax\GBAVideoStudio")
+        winreg.SetValueEx(key, "InstallPath", 0, winreg.REG_SZ, install_dir)
+        winreg.SetValueEx(key, "Executable",  0, winreg.REG_SZ, exe_path)
+        winreg.SetValueEx(key, "Version",     0, winreg.REG_SZ, version)
+        winreg.CloseKey(key)
+    except Exception:
+        pass
+
+
 def _install_exception_hook(translator=None):
     import traceback
     _tr = translator.tr if translator else lambda k, **kw: k
@@ -170,7 +195,9 @@ def main():
             editor.setWindowIcon(app_icon)
         except Exception:
             pass
-    
+
+    _register_install_path(editor.VERSION)
+
     splash.set_progress(100, _tr('splash_ready', default='Ready!'))
     time.sleep(0.2)
     splash.finish(editor)

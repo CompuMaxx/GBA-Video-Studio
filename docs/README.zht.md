@@ -207,7 +207,7 @@ flowchart TD
 - **`VideoController`** — 基於 OpenCV 的播放，具有影格精確搜尋功能。
 - **`PresetManager`** — 內建和使用者定義的編碼預設集。
 - **`VideoEncoderCore`** — GOP 平行 VQ 編碼器（K-means + 運動補償）。
-- **`AudioEncoder`** — 透過 ffmpeg 提取 PCM / IMA ADPCM。
+- **`AudioEncoder`** — 通過捆綁的 ffmpeg (imageio-ffmpeg) 提取 PCM / IMA ADPCM。
 - **`Translator` / `ConfigManager`** — 執行時語言切換和持久化配置。
 
 ---
@@ -223,9 +223,19 @@ flowchart TD
 | `GBAVideoStudio_Setup.exe` | 內建 | Windows 10 / 11 |
 | `GBAVideoStudio_Legacy_Setup.exe` | 內建 | Windows 7 / 8 / 8.1 |
 
+### 選項 2 — 可攜版
+
+從 [GitHub Releases](https://github.com/CompuMaxx/GBA-Video-Studio/releases) 下載 `GBAVideoStudio_Portable.7z`，解壓縮到任意位置並執行 `GBAVideoStudio.exe`。無需安裝。
+
+| 壓縮檔 | Python | 作業系統 |
+|---|---|---|
+| `GBAVideoStudio_Portable.7z` | 內建 (PySide2) | Windows 7+ |
+
+> 可攜版在首次啟動時會將其位置註冊到 Windows 登錄檔中，以便內建更新程式無論解壓縮到何處都能找到它。
+
 ---
 
-### 選項 2 — 從原始碼執行
+### 選項 3 — 從原始碼執行
 
 #### 需求
 
@@ -236,8 +246,9 @@ flowchart TD
 
 #### 外部工具
 
-- **ffmpeg** — `winget install ffmpeg` 或 [ffmpeg.org](https://ffmpeg.org/download.html)
-- **devkitPro** — 從 [devkitpro.org](https://devkitpro.org/wiki/Getting_Started) 安裝 `gba-dev` 群組
+- **devkitPro** — 從 [devkitpro.org](https://devkitpro.org/wiki/Getting_Started) 安裝 `gba-dev` 群組（僅 ROM 編譯需要 — 影片轉換無需此工具也可運作）
+
+> ffmpeg 通過 `imageio-ffmpeg` 自動捆綁 — 無需單獨安裝。
 
 #### 步驟
 

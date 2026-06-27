@@ -53,7 +53,7 @@ def _set_controls_enabled(main_window, enabled):
         main_window.timeline, main_window.frame_spin,
         main_window.crop_edit, main_window.letterbox_check,
         main_window.btn_apply_filters, main_window.btn_export, main_window.btn_browse_output,
-        main_window.show_preview_check,
+        main_window.show_preview_check, main_window.rom_name_edit,
         main_window.fps_combo, main_window.diff_threshold, main_window.force_i_threshold,
         main_window.codebook_size, main_window.dither_check, main_window.motion_check,
         main_window.motion_thresh, main_window.variance_threshold, main_window.color_fallback_threshold,
@@ -74,6 +74,8 @@ def _set_controls_enabled(main_window, enabled):
     if enabled and main_window.output_folder:
         main_window.btn_export.setEnabled(True)
         main_window.btn_export.setStyleSheet("background-color: #00AA00; color: white; font-weight: bold; padding: 5px;")
+        if hasattr(main_window, 'action_build_rom'):
+            main_window.action_build_rom.setEnabled(True)
     elif not enabled:
         main_window.btn_export.setEnabled(False)
         main_window.btn_export.setStyleSheet("")

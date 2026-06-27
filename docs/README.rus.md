@@ -207,7 +207,7 @@ flowchart TD
 - **`VideoController`** — воспроизведение на основе OpenCV с точным поиском по кадрам.
 - **`PresetManager`** — встроенные и определяемые пользователем пресеты кодирования.
 - **`VideoEncoderCore`** — параллельный кодировщик VQ по GOP (K-means + компенсация движения).
-- **`AudioEncoder`** — экстрактор PCM / IMA ADPCM через ffmpeg.
+- **`AudioEncoder`** — зкстрактор PCM / IMA ADPCM через встроенный ffmpeg (imageio-ffmpeg).
 - **`Translator` / `ConfigManager`** — переключение языка во время выполнения и постоянная конфигурация.
 
 ---
@@ -223,9 +223,19 @@ flowchart TD
 | `GBAVideoStudio_Setup.exe` | Встроен | Windows 10 / 11 |
 | `GBAVideoStudio_Legacy_Setup.exe` | Встроен | Windows 7 / 8 / 8.1 |
 
+### Вариант 2 — Портативная версия
+
+Загрузите `GBAVideoStudio_Portable.7z` с [GitHub Releases](https://github.com/CompuMaxx/GBA-Video-Studio/releases), распакуйте в любую папку и запустите `GBAVideoStudio.exe`. Установка не требуется.
+
+| Архив | Python | ОС |
+|---|---|---|
+| `GBAVideoStudio_Portable.7z` | Встроен (PySide2) | Windows 7+ |
+
+> Портативная версия регистрирует своё местоположение в реестре Windows при первом запуске, чтобы встроенный обновлятор мог найти её независимо от того, куда она была распакована.
+
 ---
 
-### Вариант 2 — Запуск из исходного кода
+### Вариант 3 — Запуск из исходного кода
 
 #### Требования
 
@@ -236,8 +246,9 @@ flowchart TD
 
 #### Внешние инструменты
 
-- **ffmpeg** — `winget install ffmpeg` или [ffmpeg.org](https://ffmpeg.org/download.html)
-- **devkitPro** — установите группу `gba-dev` с [devkitpro.org](https://devkitpro.org/wiki/Getting_Started)
+- **devkitPro** — установите группу `gba-dev` с [devkitpro.org](https://devkitpro.org/wiki/Getting_Started) (требуется только для компиляции ROM — конвертация видео работает без него)
+
+> ffmpeg автоматически включается через `imageio-ffmpeg` — отдельная установка не требуется.
 
 #### Шаги
 

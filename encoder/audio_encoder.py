@@ -183,7 +183,8 @@ class AudioEncoder:
             keep_files = False
 
         try:
-            cmd = ["ffmpeg", "-i", video_path]
+            from ffmpeg_utils import get_ffmpeg
+            cmd = [get_ffmpeg(), "-i", video_path]
             if start_time > 0:
                 cmd.extend(["-ss", str(start_time)])
             if duration > 0:

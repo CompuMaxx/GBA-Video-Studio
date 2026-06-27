@@ -207,7 +207,7 @@ Costruito con **Python** e **PySide6 / PySide2** (rilevati automaticamente in ba
 - **`VideoController`** — riproduzione basata su OpenCV con ricerca precisa per frame.
 - **`PresetManager`** — preimpostazioni di codifica integrate e definite dall'utente.
 - **`VideoEncoderCore`** — codificatore VQ parallelo per GOP (K-means + compensazione del movimento).
-- **`AudioEncoder`** — estrattore PCM / IMA ADPCM tramite ffmpeg.
+- **`AudioEncoder`** — estrattore PCM / IMA ADPCM tramite ffmpeg incluso (imageio-ffmpeg).
 - **`Translator` / `ConfigManager`** — cambio lingua in fase di esecuzione e configurazione persistente.
 
 ---
@@ -223,9 +223,19 @@ Scarica da [GitHub Releases](https://github.com/CompuMaxx/GBA-Video-Studio/relea
 | `GBAVideoStudio_Setup.exe` | Incluso | Windows 10 / 11 |
 | `GBAVideoStudio_Legacy_Setup.exe` | Incluso | Windows 7 / 8 / 8.1 |
 
+### Opzione 2 — Portatile
+
+Scarica `GBAVideoStudio_Portable.7z` da [GitHub Releases](https://github.com/CompuMaxx/GBA-Video-Studio/releases), estrai ovunque ed esegui `GBAVideoStudio.exe`. Nessuna installazione richiesta.
+
+| Archivio | Python | SO |
+|---|---|---|
+| `GBAVideoStudio_Portable.7z` | Incluso (PySide2) | Windows 7+ |
+
+> La versione portatile registra la sua posizione nel registro di Windows al primo avvio in modo che l'aggiornatore integrato possa localizzarla indipendentemente da dove viene estratta.
+
 ---
 
-### Opzione 2 — Esegui dal sorgente
+### Opzione 3 — Esegui dal sorgente
 
 #### Requisiti
 
@@ -236,8 +246,9 @@ Scarica da [GitHub Releases](https://github.com/CompuMaxx/GBA-Video-Studio/relea
 
 #### Strumenti esterni
 
-- **ffmpeg** — `winget install ffmpeg` o [ffmpeg.org](https://ffmpeg.org/download.html)
-- **devkitPro** — installa il gruppo `gba-dev` da [devkitpro.org](https://devkitpro.org/wiki/Getting_Started)
+- **devkitPro** — installa il gruppo `gba-dev` da [devkitpro.org](https://devkitpro.org/wiki/Getting_Started) (richiesto solo per la compilazione del ROM — la conversione video funziona senza)
+
+> ffmpeg è incluso automaticamente tramite `imageio-ffmpeg` — non è richiesta alcuna installazione separata.
 
 #### Passaggi
 

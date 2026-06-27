@@ -207,7 +207,7 @@ Dibangun dengan **Python** dan **PySide6 / PySide2** (terdeteksi otomatis berdas
 - **`VideoController`** — pemutaran berbasis OpenCV dengan pencarian akurat per bingkai.
 - **`PresetManager`** — prasetel pengkodean bawaan dan yang ditentukan pengguna.
 - **`VideoEncoderCore`** — enkoder VQ paralel GOP (K-means + kompensasi gerakan).
-- **`AudioEncoder`** — ekstraktor PCM / IMA ADPCM melalui ffmpeg.
+- **`AudioEncoder`** — ekstraktor PCM / IMA ADPCM melalui ffmpeg yang dibundel (imageio-ffmpeg).
 - **`Translator` / `ConfigManager`** — pengalihan bahasa runtime dan konfigurasi persisten.
 
 ---
@@ -223,9 +223,19 @@ Unduh dari [GitHub Releases](https://github.com/CompuMaxx/GBA-Video-Studio/relea
 | `GBAVideoStudio_Setup.exe` | Bundel | Windows 10 / 11 |
 | `GBAVideoStudio_Legacy_Setup.exe` | Bundel | Windows 7 / 8 / 8.1 |
 
+### Opsi 2 — Portabel
+
+Unduh `GBAVideoStudio_Portable.7z` dari [GitHub Releases](https://github.com/CompuMaxx/GBA-Video-Studio/releases), ekstrak di mana saja dan jalankan `GBAVideoStudio.exe`. Tidak perlu instalasi.
+
+| Arsip | Python | OS |
+|---|---|---|
+| `GBAVideoStudio_Portable.7z` | Dibundel (PySide2) | Windows 7+ |
+
+> Versi portabel mendaftarkan lokasinya di registri Windows pada peluncuran pertama sehingga pembaruan bawaan dapat menemukannya di mana pun ia diekstrak.
+
 ---
 
-### Opsi 2 — Jalankan dari sumber
+### Opsi 3 — Jalankan dari sumber
 
 #### Persyaratan
 
@@ -236,8 +246,9 @@ Unduh dari [GitHub Releases](https://github.com/CompuMaxx/GBA-Video-Studio/relea
 
 #### Alat eksternal
 
-- **ffmpeg** — `winget install ffmpeg` atau [ffmpeg.org](https://ffmpeg.org/download.html)
-- **devkitPro** — instal grup `gba-dev` dari [devkitpro.org](https://devkitpro.org/wiki/Getting_Started)
+- **devkitPro** — instal grup `gba-dev` dari [devkitpro.org](https://devkitpro.org/wiki/Getting_Started) (hanya diperlukan untuk kompilasi ROM — konversi video berfungsi tanpanya)
+
+> ffmpeg dibundel secara otomatis melalui `imageio-ffmpeg` — tidak diperlukan instalasi terpisah.
 
 #### Langkah-langkah
 

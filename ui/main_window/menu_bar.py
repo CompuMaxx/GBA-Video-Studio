@@ -32,6 +32,13 @@ def _setup_menu_bar(main_window):
     main_window.action_open_video.setShortcut("Ctrl+O")
     main_window.action_open_video.triggered.connect(lambda checked=False: main_window.open_video_dialog())
     main_window._menu_file.addAction(main_window.action_open_video)
+
+    main_window.action_build_rom = QAction(main_window.tr("menu_build_rom"), main_window)
+    main_window.action_build_rom.setShortcut("Ctrl+B")
+    main_window.action_build_rom.setEnabled(False)
+    main_window.action_build_rom.triggered.connect(lambda checked=False: main_window.export_video())
+    main_window._menu_file.addAction(main_window.action_build_rom)
+
     main_window._menu_file.addSeparator()
     main_window.action_exit = QAction(main_window.tr("exit_app"), main_window)
     main_window.action_exit.setShortcut("Ctrl+Q")
@@ -119,6 +126,7 @@ def retranslate_menus(main_window):
     main_window.language_menu.setTitle(tr("language_menu"))
     main_window.presets_submenu.setTitle(tr("presets_submenu"))
     main_window.action_open_video.setText(tr("open_video"))
+    main_window.action_build_rom.setText(tr("menu_build_rom"))
     main_window.action_exit.setText(tr("exit_app"))
     main_window.action_save_preset.setText(tr("save_preset"))
     main_window.action_update_preset.setText(tr("update_current_preset"))

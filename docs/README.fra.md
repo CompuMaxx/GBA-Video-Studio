@@ -207,7 +207,7 @@ Construit avec **Python** et **PySide6 / PySide2** (détection automatique selon
 - **`VideoController`** — lecture basée sur OpenCV avec recherche précise par image.
 - **`PresetManager`** — préréglages d'encodage intégrés et définis par l'utilisateur.
 - **`VideoEncoderCore`** — encodeur VQ parallèle par GOP (K-means + compensation de mouvement).
-- **`AudioEncoder`** — extracteur PCM / IMA ADPCM via ffmpeg.
+- **`AudioEncoder`** — extracteur PCM / IMA ADPCM via ffmpeg inclus (imageio-ffmpeg).
 - **`Translator` / `ConfigManager`** — changement de langue à l'exécution et configuration persistante.
 
 ---
@@ -223,9 +223,19 @@ Téléchargez depuis [GitHub Releases](https://github.com/CompuMaxx/GBA-Video-St
 | `GBAVideoStudio_Setup.exe` | Intégré | Windows 10 / 11 |
 | `GBAVideoStudio_Legacy_Setup.exe` | Intégré | Windows 7 / 8 / 8.1 |
 
+### Option 2 — Portable
+
+Téléchargez `GBAVideoStudio_Portable.7z` depuis [GitHub Releases](https://github.com/CompuMaxx/GBA-Video-Studio/releases), extrayez où vous voulez et exécutez `GBAVideoStudio.exe`. Aucune installation requise.
+
+| Archive | Python | OS |
+|---|---|---|
+| `GBAVideoStudio_Portable.7z` | Inclus (PySide2) | Windows 7+ |
+
+> La version portable enregistre son emplacement dans le registre Windows au premier lancement afin que l'outil de mise à jour intégré puisse le localiser quel que soit l'endroit où il est extrait.
+
 ---
 
-### Option 2 — Exécuter à partir des sources
+### Option 3 — Exécuter à partir des sources
 
 #### Prérequis
 
@@ -236,8 +246,9 @@ Téléchargez depuis [GitHub Releases](https://github.com/CompuMaxx/GBA-Video-St
 
 #### Outils externes
 
-- **ffmpeg** — `winget install ffmpeg` ou [ffmpeg.org](https://ffmpeg.org/download.html)
-- **devkitPro** — installez le groupe `gba-dev` depuis [devkitpro.org](https://devkitpro.org/wiki/Getting_Started)
+- **devkitPro** — installez le groupe `gba-dev` depuis [devkitpro.org](https://devkitpro.org/wiki/Getting_Started) (requis uniquement pour la compilation de ROM — la conversion vidéo fonctionne sans)
+
+> ffmpeg est inclus automatiquement via `imageio-ffmpeg` — aucune installation séparée n'est requise.
 
 #### Étapes
 

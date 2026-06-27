@@ -207,7 +207,7 @@ Zbudowany w **Python** i **PySide6 / PySide2** (wykrywane automatycznie na podst
 - **`VideoController`** — odtwarzanie oparte na OpenCV z precyzyjnym przewijaniem klatek.
 - **`PresetManager`** — wbudowane i zdefiniowane przez użytkownika presety kodowania.
 - **`VideoEncoderCore`** — równoległy koder VQ na GOP (K-means + kompensacja ruchu).
-- **`AudioEncoder`** — ekstraktor PCM / IMA ADPCM poprzez ffmpeg.
+- **`AudioEncoder`** — ekstraktor PCM / IMA ADPCM przez dołączony ffmpeg (imageio-ffmpeg).
 - **`Translator` / `ConfigManager`** — przełączanie języka w czasie wykonywania i trwała konfiguracja.
 
 ---
@@ -223,9 +223,19 @@ Pobierz z [GitHub Releases](https://github.com/CompuMaxx/GBA-Video-Studio/releas
 | `GBAVideoStudio_Setup.exe` | Dołączony | Windows 10 / 11 |
 | `GBAVideoStudio_Legacy_Setup.exe` | Dołączony | Windows 7 / 8 / 8.1 |
 
+### Opcja 2 — Przenośna
+
+Pobierz `GBAVideoStudio_Portable.7z` z [GitHub Releases](https://github.com/CompuMaxx/GBA-Video-Studio/releases), rozpakuj w dowolnym miejscu i uruchom `GBAVideoStudio.exe`. Nie wymaga instalacji.
+
+| Archiwum | Python | System |
+|---|---|---|
+| `GBAVideoStudio_Portable.7z` | Dołączony (PySide2) | Windows 7+ |
+
+> Wersja przenośna rejestruje swoją lokalizację w rejestrze Windows przy pierwszym uruchomieniu, aby wbudowany aktualizator mógł ją zlokalizować niezależnie od miejsca rozpakowania.
+
 ---
 
-### Opcja 2 — Uruchom ze źródła
+### Opcja 3 — Uruchom ze źródła
 
 #### Wymagania
 
@@ -236,8 +246,9 @@ Pobierz z [GitHub Releases](https://github.com/CompuMaxx/GBA-Video-Studio/releas
 
 #### Narzędzia zewnętrzne
 
-- **ffmpeg** — `winget install ffmpeg` lub [ffmpeg.org](https://ffmpeg.org/download.html)
-- **devkitPro** — zainstaluj grupę `gba-dev` z [devkitpro.org](https://devkitpro.org/wiki/Getting_Started)
+- **devkitPro** — zainstaluj grupę `gba-dev` z [devkitpro.org](https://devkitpro.org/wiki/Getting_Started) (wymagane tylko do kompilacji ROM — konwersja wideo działa bez niego)
+
+> ffmpeg jest dołączany automatycznie przez `imageio-ffmpeg` — nie wymaga osobnej instalacji.
 
 #### Kroki
 

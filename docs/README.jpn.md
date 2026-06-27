@@ -207,7 +207,7 @@ flowchart TD
 - **`VideoController`** — フレーム正確なシークを備えた OpenCV ベースの再生。
 - **`PresetManager`** — 内蔵およびユーザー定義のエンコードプリセット。
 - **`VideoEncoderCore`** — GOP 並列 VQ エンコーダー（K-means + 動き補償）。
-- **`AudioEncoder`** — ffmpeg 経由の PCM / IMA ADPCM 抽出器。
+- **`AudioEncoder`** — バンドルされた ffmpeg (imageio-ffmpeg) による PCM / IMA ADPCM 抽出器。
 - **`Translator` / `ConfigManager`** — 実行時の言語切り替えと永続的な設定。
 
 ---
@@ -223,9 +223,19 @@ flowchart TD
 | `GBAVideoStudio_Setup.exe` | バンドル | Windows 10 / 11 |
 | `GBAVideoStudio_Legacy_Setup.exe` | バンドル | Windows 7 / 8 / 8.1 |
 
+### オプション 2 — ポータブル
+
+[GitHub Releases](https://github.com/CompuMaxx/GBA-Video-Studio/releases) から `GBAVideoStudio_Portable.7z` をダウンロードし、任意の場所に解凍して `GBAVideoStudio.exe` を実行します。インストールは不要です。
+
+| アーカイブ | Python | OS |
+|---|---|---|
+| `GBAVideoStudio_Portable.7z` | バンドル (PySide2) | Windows 7+ |
+
+> ポータブルビルドは、初回起動時に Windows レジストリに自身の場所を登録するため、内蔵アップデーターは解凍場所に関係なくアプリケーションを特定できます。
+
 ---
 
-### オプション 2 — ソースから実行
+### オプション 3 — ソースから実行
 
 #### 要件
 
@@ -236,8 +246,9 @@ flowchart TD
 
 #### 外部ツール
 
-- **ffmpeg** — `winget install ffmpeg` または [ffmpeg.org](https://ffmpeg.org/download.html)
-- **devkitPro** — [devkitpro.org](https://devkitpro.org/wiki/Getting_Started) から `gba-dev` グループをインストール
+- **devkitPro** — [devkitpro.org](https://devkitpro.org/wiki/Getting_Started) から `gba-dev` グループをインストール（ROM コンパイルにのみ必要 — ビデオ変換はなくても動作します）
+
+> ffmpeg は `imageio-ffmpeg` 経由で自動的にバンドルされます — 別途インストールは不要です。
 
 #### 手順
 

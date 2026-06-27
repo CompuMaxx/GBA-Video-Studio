@@ -262,6 +262,17 @@ def _setup_output_folder(main_window, layout):
     main_window._grp_output_folder = QGroupBox(main_window.tr("output_folder"))
     group_vbox = QVBoxLayout(main_window._grp_output_folder)
 
+    row0 = QHBoxLayout()
+    main_window._lbl_rom_name = QLabel(main_window.tr("rom_name_label"))
+    row0.addWidget(main_window._lbl_rom_name)
+    main_window.rom_name_edit = QLineEdit()
+    main_window.rom_name_edit.setText("GBA_Video")
+    main_window.rom_name_edit.setPlaceholderText(main_window.tr("rom_name_placeholder"))
+    main_window.rom_name_edit.setFixedWidth(200)
+    row0.addWidget(main_window.rom_name_edit)
+    row0.addStretch()
+    group_vbox.addLayout(row0)
+
     row1 = QHBoxLayout()
     main_window._lbl_save_to = QLabel(main_window.tr("save_to"))
     row1.addWidget(main_window._lbl_save_to)
@@ -301,8 +312,10 @@ def _setup_output_folder(main_window, layout):
     main_window._lbl_on_finish = _lbl_on_finish
 
     main_window.combo_post_action = QComboBox()
-    main_window.combo_post_action.setFixedWidth(120)
+    main_window.combo_post_action.setFixedWidth(150)
     main_window.combo_post_action.addItem("---", "on_finish_nothing")
+    main_window.combo_post_action.addItem(main_window.tr("on_finish_open_folder"), "on_finish_open_folder")
+    main_window.combo_post_action.addItem(main_window.tr("on_finish_open_rom"), "on_finish_open_rom")
     main_window.combo_post_action.addItem(main_window.tr("on_finish_quit_app"), "on_finish_quit_app")
     if _os == "win32":
         main_window.combo_post_action.addItem(main_window.tr("on_finish_shutdown"), "on_finish_shutdown")

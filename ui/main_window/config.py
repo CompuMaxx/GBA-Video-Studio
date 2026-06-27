@@ -68,6 +68,8 @@ def retranslate_ui(main_window):
     main_window.btn_apply_filters.setText(tr("apply_filters"))
 
     main_window._grp_output_folder.setTitle(tr("output_folder"))
+    main_window._lbl_rom_name.setText(tr("rom_name_label"))
+    main_window.rom_name_edit.setPlaceholderText(tr("rom_name_placeholder"))
     main_window._lbl_save_to.setText(tr("save_to"))
     main_window.output_path_edit.setPlaceholderText(tr("output_folder_placeholder"))
     main_window.btn_browse_output.setText(tr("browse_button"))

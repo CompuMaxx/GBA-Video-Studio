@@ -12,9 +12,12 @@ class VideoEditor(QMainWindow):
     export_success_with_info = Signal(str)
     export_error = Signal(str)
     export_phase_changed = Signal(str)
+    export_progress = Signal(str, int)
     export_timer_stop = Signal()
 
-    VERSION = "1.0.0"
+    from core.config_manager import ConfigManager as _CM
+    VERSION = _CM.APP_VERSION
+    del _CM
     GBA_WIDTH = 240
     GBA_HEIGHT = 160
 
@@ -52,13 +55,17 @@ class VideoEditor(QMainWindow):
         self._is_closing = False
         self._is_exporting = False
         self._preview_muted = False
+        self._session_last_video_dir = None
+        self._session_output_folder = None
+        self._last_encode_state = None
 
         self.video_controller.playback_state_changed.connect(self._on_playback_state_changed)
 
         self.export_success_with_info.connect(self._on_export_success_with_info)
         self.export_error.connect(self._on_export_error)
-        from ui.main_window.video_ops import _start_export_timer, _stop_export_timer
+        from ui.main_window.video_ops import _start_export_timer, _stop_export_timer, _on_export_progress
         self.export_phase_changed.connect(lambda text: _start_export_timer(self, text))
+        self.export_progress.connect(lambda key, pct: _on_export_progress(self, key, pct))
         self.export_timer_stop.connect(lambda: _stop_export_timer(self))
 
         self.init_ui()
@@ -347,7 +354,12 @@ class VideoEditor(QMainWindow):
         from ui.main_window.video_ops import _lock_ui, _cleanup_conversion_dirs
         from utils.system_utils import get_base_dir
 
-        _cleanup_conversion_dirs(get_base_dir())
+        p = get_base_dir()
+        import shutil as _sh
+        for d in ("temp", "build"):
+            _d = p / d
+            if _d.exists():
+                _sh.rmtree(str(_d), ignore_errors=True)
         _lock_ui(self, locked=False)
         
         try:
@@ -370,7 +382,11 @@ class VideoEditor(QMainWindow):
         from ui.main_window.video_ops import _lock_ui, _parse_memuse, _build_memuse_html, _execute_post_action, _cleanup_conversion_dirs
         from utils.system_utils import get_base_dir
 
-        _cleanup_conversion_dirs(get_base_dir(), include_output=True)
+        import shutil as _sh
+        for d in ("temp", "build"):
+            _d = get_base_dir() / d
+            if _d.exists():
+                _sh.rmtree(str(_d), ignore_errors=True)
         self.lbl_export_status.setText(self.tr("progress_done"))
 
         msg_plain = self.tr("export_success_msg")

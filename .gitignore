@@ -12,3 +12,8 @@ include/video/video_data.h
 /output/
 presets.json
 config.ini
+build_app.bat
+/dist
+GBAVideoStudio.spec
+/venv
+/build

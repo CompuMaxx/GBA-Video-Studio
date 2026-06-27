@@ -280,7 +280,8 @@ def _transcode_to_temp(video_path: str, target_fps: float, duration: Optional[fl
 
     vf = ",".join(vf_parts)
 
-    cmd = ["ffmpeg", "-y"]
+    from ffmpeg_utils import get_ffmpeg
+    cmd = [get_ffmpeg(), "-y"]
     if start_time and start_time > 0:
         cmd.extend(["-ss", f"{start_time:.6f}"])
     cmd.extend(["-i", video_path])

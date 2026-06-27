@@ -207,7 +207,7 @@ flowchart TD
 - **`VideoController`** — फ़्रेम-सटीक खोज के साथ OpenCV-आधारित प्लेबैक।
 - **`PresetManager`** — अंतर्निहित और उपयोगकर्ता-परिभाषित एन्कोडिंग प्रीसेट।
 - **`VideoEncoderCore`** — GOP-समानांतर VQ एन्कोडर (K-means + मोशन कम्पेंसेशन)।
-- **`AudioEncoder`** — ffmpeg के माध्यम से PCM / IMA ADPCM एक्सट्रैक्टर।
+- **`AudioEncoder`** — बंडल किए गए ffmpeg (imageio-ffmpeg) के माध्यम से PCM / IMA ADPCM एक्सट्रैक्टर।
 - **`Translator` / `ConfigManager`** — रनटाइम भाषा स्विचिंग और स्थायी कॉन्फ़िगरेशन।
 
 ---
@@ -223,9 +223,19 @@ flowchart TD
 | `GBAVideoStudio_Setup.exe` | बंडल | Windows 10 / 11 |
 | `GBAVideoStudio_Legacy_Setup.exe` | बंडल | Windows 7 / 8 / 8.1 |
 
+### विकल्प 2 — पोर्टेबल
+
+[GitHub Releases](https://github.com/CompuMaxx/GBA-Video-Studio/releases) से `GBAVideoStudio_Portable.7z` डाउनलोड करें, कहीं भी निकालें और `GBAVideoStudio.exe` चलाएँ। किसी इंस्टॉलेशन की आवश्यकता नहीं है।
+
+| संग्रह | Python | OS |
+|---|---|---|
+| `GBAVideoStudio_Portable.7z` | बंडल (PySide2) | Windows 7+ |
+
+> पोर्टेबल बिल्ड पहले लॉन्च पर Windows रजिस्ट्री में अपना स्थान पंजीकृत करता है ताकि अंतर्निहित अपडेटर इसे ढूंढ सके, चाहे इसे कहीं भी निकाला गया हो।
+
 ---
 
-### विकल्प 2 — सोर्स से चलाएँ
+### विकल्प 3 — सोर्स से चलाएँ
 
 #### आवश्यकताएँ
 
@@ -236,8 +246,9 @@ flowchart TD
 
 #### बाहरी उपकरण
 
-- **ffmpeg** — `winget install ffmpeg` या [ffmpeg.org](https://ffmpeg.org/download.html)
-- **devkitPro** — [devkitpro.org](https://devkitpro.org/wiki/Getting_Started) से `gba-dev` समूह स्थापित करें
+- **devkitPro** — [devkitpro.org](https://devkitpro.org/wiki/Getting_Started) से `gba-dev` समूह स्थापित करें (केवल ROM संकलन के लिए आवश्यक — वीडियो रूपांतरण इसके बिना काम करता है)
+
+> ffmpeg `imageio-ffmpeg` के माध्यम से स्वचालित रूप से बंडल किया जाता है — किसी अलग इंस्टॉलेशन की आवश्यकता नहीं है।
 
 #### चरण
 

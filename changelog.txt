@@ -1,9 +1,33 @@
-Version: 1.0.0
-Date: June 24th, 2026
+Version: 1.1.0
+Date: June 27th, 2026
 
 Official Discord Server: https://discord.gg/wsFFExCWFu
 
 Please report any issues on GitHub: [https://github.com/CompuMaxx/GBA-Video-Studio/issues](https://github.com/CompuMaxx/GBA-Video-Studio/issues)
+
+---
+
+## [1.1.0] - 2026-06-27
+
+### Added
+- New File > Build ROM menu option with the same functionality as the GUI button.
+- "Open the Build Folder" and "Open the ROM" options in the "When done:".
+- Custom ROM naming support during the build process.
+- Progress percentage display for each conversion phase in the GUI.
+- Incremental build system: reconverts only video if parameters changed (reuses previous audio), only audio if modified (reuses previous video), or processes everything from scratch if source, duration, or segment changes.
+- Portable version distribution (standalone, no installation required).
+- Warning dialog (Proceed / Cancel) when estimated ROM size exceeds 32MB.
+
+### Changed
+- Replaced FFmpeg dependency with `imageio-ffmpeg` (bundled in the package) — no longer requires system PATH installation or user intervention.
+- Session memory now remembers the last opened path even when "Remember File Path" option is disabled.
+- Output files in `output/` folder are now preserved if devkitPro is not installed on Windows (prevents accidental deletion).
+
+### Fixed
+- `select_output_folder` string and its respective translations added to all language files.
+- Fixed ROM build compatibility with the executable version (ensures built ROMs work with the distributed `.exe`).
+- Corrected incremental build detection logic to properly identify changes in video/audio parameters.
+- Resolved edge cases where the conversion process would incorrectly flag changes when none occurred.
 
 ---
 

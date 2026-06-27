@@ -207,7 +207,7 @@ Erbaut mit **Python** und **PySide6 / PySide2** (automatische Erkennung basieren
 - **`VideoController`** — OpenCV-basierte Wiedergabe mit frame-genauer Suche.
 - **`PresetManager`** — Integrierte und benutzerdefinierte Kodierungsvoreinstellungen.
 - **`VideoEncoderCore`** — GOP-paralleler VQ-Kodierer (K-Means + Bewegungskompensation).
-- **`AudioEncoder`** — PCM / IMA ADPCM-Extraktor über ffmpeg.
+- **`AudioEncoder`** — PCM / IMA ADPCM-Extraktor über mitgeliefertes ffmpeg (imageio-ffmpeg).
 - **`Translator` / `ConfigManager`** — Laufzeit-Sprachumschaltung und persistente Konfiguration.
 
 ---
@@ -223,9 +223,19 @@ Laden Sie von [GitHub Releases](https://github.com/CompuMaxx/GBA-Video-Studio/re
 | `GBAVideoStudio_Setup.exe` | Integriert | Windows 10 / 11 |
 | `GBAVideoStudio_Legacy_Setup.exe` | Integriert | Windows 7 / 8 / 8.1 |
 
+### Option 2 — Tragbar
+
+Laden Sie `GBAVideoStudio_Portable.7z` von [GitHub Releases](https://github.com/CompuMaxx/GBA-Video-Studio/releases) herunter, entpacken Sie es an einen beliebigen Ort und führen Sie `GBAVideoStudio.exe` aus. Keine Installation erforderlich.
+
+| Archiv | Python | OS |
+|---|---|---|
+| `GBAVideoStudio_Portable.7z` | Gebündelt (PySide2) | Windows 7+ |
+
+> Die tragbare Version registriert ihren Speicherort beim ersten Start in der Windows-Registrierung, damit das integrierte Update-Tool sie unabhängig vom Entpackort finden kann.
+
 ---
 
-### Option 2 — Aus dem Quellcode ausführen
+### Option 3 — Aus dem Quellcode ausführen
 
 #### Anforderungen
 
@@ -236,8 +246,9 @@ Laden Sie von [GitHub Releases](https://github.com/CompuMaxx/GBA-Video-Studio/re
 
 #### Externe Werkzeuge
 
-- **ffmpeg** — `winget install ffmpeg` oder [ffmpeg.org](https://ffmpeg.org/download.html)
-- **devkitPro** — installieren Sie die `gba-dev`-Gruppe von [devkitpro.org](https://devkitpro.org/wiki/Getting_Started)
+- **devkitPro** — installieren Sie die `gba-dev`-Gruppe von [devkitpro.org](https://devkitpro.org/wiki/Getting_Started) (nur für die ROM-Kompilierung erforderlich — die Videokonvertierung funktioniert auch ohne)
+
+> ffmpeg wird automatisch über `imageio-ffmpeg` mitgeliefert — keine separate Installation erforderlich.
 
 #### Schritte
 

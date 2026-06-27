@@ -148,25 +148,30 @@ def check_devkitpro(silent=False):
 def build_gba(silent=False):
     if not silent:
         print("Building GBA ROM...")
-    project_dir_path = Path(__file__).resolve().parent
-    _junction = None
+    if getattr(sys, 'frozen', False):
+        project_dir_path = Path(sys.executable).resolve().parent
+    else:
+        project_dir_path = Path(__file__).resolve().parent
+
+    build_dir = project_dir_path
+    _tmp_dir = None
 
     if sys.platform == "win32" and " " in str(project_dir_path):
-        import tempfile
-        tmp_base = Path(tempfile.gettempdir()) / "GBAVideoBuild"
-        try:
-            if tmp_base.exists():
-                subprocess.run(["cmd", "/c", "rmdir", str(tmp_base)],
-                               capture_output=True)
-            subprocess.run(["cmd", "/c", "mklink", "/J",
-                            str(tmp_base), str(project_dir_path)],
-                           capture_output=True)
-            if tmp_base.exists():
-                project_dir_path = tmp_base
-                _junction = tmp_base
-        except Exception:
-            pass
-    project_dir = str(project_dir_path).replace("\\", "/")
+        import tempfile, shutil
+        _tmp_dir = Path("C:/GBAVideoBuild")
+        if _tmp_dir.exists():
+            shutil.rmtree(str(_tmp_dir), ignore_errors=True)
+        for sub in ("src", "include", "video", "libagbsyscall", "Makefile"):
+            src = project_dir_path / sub
+            dst = _tmp_dir / sub
+            if src.is_dir():
+                shutil.copytree(str(src), str(dst))
+            elif src.is_file():
+                _tmp_dir.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(str(src), str(dst))
+        build_dir = _tmp_dir
+
+    project_dir = str(build_dir).replace("\\", "/")
     msys2_shell = Path("C:/devkitPro/msys2/msys2_shell.cmd")
 
     try:
@@ -190,7 +195,7 @@ def build_gba(silent=False):
             cmd = ["make"]
 
         result = subprocess.run(cmd, check=True, text=True, capture_output=True,
-                               cwd=str(project_dir_path),
+                               cwd=str(build_dir),
                                env=env,
                                creationflags=_no_window())
         if not silent:
@@ -199,6 +204,10 @@ def build_gba(silent=False):
             if result.stderr:
                 print("Build warnings:", result.stderr)
         gba_path = project_dir_path / "GBA_Video.gba"
+        gba_built = build_dir / "GBA_Video.gba"
+        if _tmp_dir and gba_built.exists():
+            import shutil
+            shutil.copy2(str(gba_built), str(gba_path))
         if gba_path.exists():
             if not silent:
                 print(f"✓ GBA ROM created: {gba_path.name}")
@@ -217,9 +226,9 @@ def build_gba(silent=False):
             print(f"❌ Build failed: {e}")
         return False, str(e)
     finally:
-        if _junction and _junction.exists():
-            subprocess.run(["cmd", "/c", "rmdir", str(_junction)],
-                           capture_output=True)
+        if _tmp_dir and _tmp_dir.exists():
+            import shutil
+            shutil.rmtree(str(_tmp_dir), ignore_errors=True)
 
 
 def encode_video(input_path, output_base="video/video_data", silent=False, cancel_event=None, **kwargs):
@@ -428,7 +437,6 @@ def main():
         "no_audio": args.no_audio,
         "dither": not args.no_dither,
         "max_workers": args.max_workers,
-        # Advanced args
         "diff_threshold": args.diff_threshold,
         "variance_threshold": args.variance_threshold,
         "no_motion_compensation": args.no_motion_compensation,

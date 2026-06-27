@@ -207,7 +207,7 @@ Built with **Python** and **PySide6 / PySide2** (auto-detected by Python version
 - **`VideoController`** — OpenCV-based playback with frame-accurate seeking.
 - **`PresetManager`** — built-in and user-defined encoding presets.
 - **`VideoEncoderCore`** — GOP-parallel VQ encoder (K-means + motion compensation).
-- **`AudioEncoder`** — PCM / IMA ADPCM extractor via ffmpeg.
+- **`AudioEncoder`** — PCM / IMA ADPCM extractor via bundled ffmpeg (imageio-ffmpeg).
 - **`Translator` / `ConfigManager`** — runtime language switching and persistent config.
 
 ---
@@ -223,9 +223,19 @@ Download from [GitHub Releases](https://github.com/CompuMaxx/GBA-Video-Studio/re
 | `GBAVideoStudio_Setup.exe` | Bundled | Windows 10 / 11 |
 | `GBAVideoStudio_Legacy_Setup.exe` | Bundled | Windows 7 / 8 / 8.1 |
 
+### Option 2 — Portable
+
+Download `GBAVideoStudio_Portable.7z` from [GitHub Releases](https://github.com/CompuMaxx/GBA-Video-Studio/releases), extract anywhere and run `GBAVideoStudio.exe`. No installation required.
+
+| Archive | Python | OS |
+|---|---|---|
+| `GBAVideoStudio_Portable.7z` | Bundled (PySide2) | Windows 7+ |
+
+> The portable build registers its location in the Windows registry on first launch so the built-in updater can locate it regardless of where it is extracted.
+
 ---
 
-### Option 2 — Run from source
+### Option 3 — Run from source
 
 #### Requirements
 
@@ -236,8 +246,9 @@ Download from [GitHub Releases](https://github.com/CompuMaxx/GBA-Video-Studio/re
 
 #### External tools
 
-- **ffmpeg** — `winget install ffmpeg` or [ffmpeg.org](https://ffmpeg.org/download.html)
-- **devkitPro** — install `gba-dev` group from [devkitpro.org](https://devkitpro.org/wiki/Getting_Started)
+- **devkitPro** — install `gba-dev` group from [devkitpro.org](https://devkitpro.org/wiki/Getting_Started) (required only for ROM compilation — video conversion works without it)
+
+> ffmpeg is bundled automatically via `imageio-ffmpeg` — no separate installation required.
 
 #### Steps
 

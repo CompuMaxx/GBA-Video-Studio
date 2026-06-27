@@ -207,7 +207,7 @@ flowchart TD
 - **`VideoController`** — kare hassasiyetinde aramaya sahip OpenCV tabanlı oynatım.
 - **`PresetManager`** — yerleşik ve kullanıcı tanımlı kodlama hazır ayarları.
 - **`VideoEncoderCore`** — GOP-paralel VQ kodlayıcı (K-means + hareket telafisi).
-- **`AudioEncoder`** — ffmpeg üzerinden PCM / IMA ADPCM çıkarıcı.
+- **`AudioEncoder`** — dahili ffmpeg (imageio-ffmpeg) aracılığıyla PCM / IMA ADPCM çıkarıcı.
 - **`Translator` / `ConfigManager`** — çalışma zamanı dil değiştirme ve kalıcı yapılandırma.
 
 ---
@@ -223,9 +223,19 @@ flowchart TD
 | `GBAVideoStudio_Setup.exe` | Paketli | Windows 10 / 11 |
 | `GBAVideoStudio_Legacy_Setup.exe` | Paketli | Windows 7 / 8 / 8.1 |
 
+### Seçenek 2 — Taşınabilir
+
+`GBAVideoStudio_Portable.7z` dosyasını [GitHub Releases](https://github.com/CompuMaxx/GBA-Video-Studio/releases) sayfasından indirin, istediğiniz yere çıkarın ve `GBAVideoStudio.exe` dosyasını çalıştırın. Kurulum gerektirmez.
+
+| Arşiv | Python | İşletim Sistemi |
+|---|---|---|
+| `GBAVideoStudio_Portable.7z` | Paketli (PySide2) | Windows 7+ |
+
+> Taşınabilir sürüm, ilk çalıştırmada konumunu Windows kayıt defterine kaydeder, böylece yerleşik güncelleyici onu nereye çıkarıldığına bakılmaksızın bulabilir.
+
 ---
 
-### Seçenek 2 — Kaynaktan çalıştırma
+### Seçenek 3 — Kaynaktan çalıştırma
 
 #### Gereksinimler
 
@@ -236,8 +246,9 @@ flowchart TD
 
 #### Harici araçlar
 
-- **ffmpeg** — `winget install ffmpeg` veya [ffmpeg.org](https://ffmpeg.org/download.html)
-- **devkitPro** — [devkitpro.org](https://devkitpro.org/wiki/Getting_Started) adresinden `gba-dev` grubunu yükleyin
+- **devkitPro** — [devkitpro.org](https://devkitpro.org/wiki/Getting_Started) adresinden `gba-dev` grubunu yükleyin (yalnızca ROM derlemesi için gereklidir — video dönüştürme onsuz çalışır)
+
+> ffmpeg, `imageio-ffmpeg` aracılığıyla otomatik olarak paketlenir — ayrı bir kurulum gerektirmez.
 
 #### Adımlar
 
